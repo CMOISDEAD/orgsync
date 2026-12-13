@@ -1,5 +1,6 @@
 use chrono::{NaiveDate, NaiveTime};
-use orgsync_core::{AgendaKind, Node, NodeView, PlanningKind, TodoConfig};
+use orgsync_core::{AgendaKind, NodeView, PlanningKind, TodoConfig};
+pub use orgsync_protocol::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
@@ -17,128 +18,10 @@ pub struct DeviceInfo {
     pub revoked_at: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
-pub struct DocumentRecord {
-    pub id: String,
-    pub path: String,
-    pub preamble: String,
-    pub version: i64,
-    pub seq: i64,
-    pub deleted: bool,
-}
-
-impl DocumentRecord {
-    pub fn todo_config(&self) -> TodoConfig {
-        TodoConfig::from_text(&self.preamble)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, sqlx::FromRow)]
-pub struct NodeRecord {
-    pub id: String,
-    pub document_id: String,
-    pub parent_id: Option<String>,
-    pub position: String,
-    pub level: i64,
-    pub raw: String,
-    pub version: i64,
-    pub seq: i64,
-    pub deleted: bool,
-}
-
-impl NodeRecord {
-    pub fn node(&self) -> Node {
-        Node::new(usize::try_from(self.level).unwrap_or(1), self.raw.clone())
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MutationEnvelope {
-    pub mutation_id: String,
-    #[serde(flatten)]
-    pub mutation: Mutation,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Mutation {
-    UpsertDocument {
-        document_id: String,
-        base_version: Option<i64>,
-        path: String,
-        preamble: String,
-    },
-    DeleteDocument {
-        document_id: String,
-        base_version: Option<i64>,
-    },
-    UpsertNode(NodeUpsert),
-    DeleteNode {
-        node_id: String,
-        base_version: Option<i64>,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct NodeUpsert {
-    pub node_id: String,
-    pub base_version: Option<i64>,
-    pub document_id: String,
-    pub parent_id: Option<String>,
-    pub position: String,
-    pub level: i64,
-    pub raw: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum MutationResult {
-    Applied {
-        version: i64,
-        seq: i64,
-    },
-    Merged {
-        record: Record,
-    },
-    Conflict {
-        record: Record,
-        conflict_node_id: Option<String>,
-    },
-    Ignored,
-    Rejected {
-        reason: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum Record {
-    Document(DocumentRecord),
-    Node(NodeRecord),
-}
-
-#[derive(Debug, Deserialize)]
-pub struct PushRequest {
-    pub mutations: Vec<MutationEnvelope>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PushResponse {
-    pub results: Vec<MutationResult>,
-}
-
 #[derive(Debug, Deserialize)]
 pub struct PullQuery {
     pub since: Option<i64>,
     pub limit: Option<i64>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PullResponse {
-    pub documents: Vec<DocumentRecord>,
-    pub nodes: Vec<NodeRecord>,
-    pub next_since: i64,
-    pub has_more: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

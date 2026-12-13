@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/server"]
+members = ["crates/core", "crates/protocol", "crates/server", "crates/cli"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,8 @@ edition = "2024"
 
 [workspace.dependencies]
 orgsync-core = { path = "crates/core" }
+orgsync-protocol = { path = "crates/protocol" }
+orgsync-server = { path = "crates/server" }
 anyhow = "1"
 axum = "0.8"
 clap = { version = "4", features = ["derive", "env"] }

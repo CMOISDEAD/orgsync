@@ -8,6 +8,7 @@ mod planning;
 mod position;
 mod timestamp;
 mod todo;
+mod tree;
 
 pub use agenda::{AgendaEntry, AgendaKind, DEFAULT_DEADLINE_WARNING_DAYS, agenda};
 pub use document::Document;
@@ -18,3 +19,4 @@ pub use planning::{Planning, PlanningKind};
 pub use position::position_between;
 pub use timestamp::{Interval, RepeatKind, Repeater, Timestamp, Unit};
 pub use todo::TodoConfig;
+pub use tree::{TreeItem, tree_order};

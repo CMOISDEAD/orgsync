@@ -197,6 +197,15 @@ fn agenda_follows_org_semantics() {
             (2, today, AgendaKind::ScheduledPast { days: 2 }),
         ]
     );
+
+    let habit = agenda(
+        &views("* TODO Standup\n  SCHEDULED: <2026-12-11 Fri 09:30 +1d>\n"),
+        today,
+        today,
+        today,
+    );
+    let kinds: Vec<_> = habit.iter().map(|entry| entry.kind).collect();
+    assert_eq!(kinds, [AgendaKind::ScheduledPast { days: 2 }]);
 }
 
 #[test]

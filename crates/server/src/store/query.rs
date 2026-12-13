@@ -1,7 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::NaiveDate;
-use orgsync_core::{Document, TodoConfig};
+use orgsync_core::TodoConfig;
+use orgsync_protocol::{in_tree_order, render_document};
 use sqlx::{QueryBuilder, Sqlite};
 
 use super::Store;
@@ -57,11 +58,7 @@ impl Store {
 
     pub async fn render_document(&self, id: &str) -> AppResult<String> {
         let (document, nodes) = self.document_tree(id).await?;
-        Ok(Document {
-            preamble: document.preamble,
-            nodes: nodes.iter().map(NodeRecord::node).collect(),
-        }
-        .render())
+        Ok(render_document(&document.preamble, &nodes))
     }
 
     pub async fn search_nodes(&self, filter: NodeFilter) -> AppResult<Vec<NodeDetail>> {
@@ -156,7 +153,7 @@ impl Store {
         .bind(id)
         .fetch_all(&self.pool)
         .await?;
-        Ok((document, tree_order(nodes)))
+        Ok((document, in_tree_order(nodes)))
     }
 
     async fn live_documents(&self) -> sqlx::Result<HashMap<String, DocumentRecord>> {
@@ -179,30 +176,6 @@ impl Store {
             .map(|(id, document)| (id, document.todo_config()))
             .collect())
     }
-}
-
-fn tree_order(nodes: Vec<NodeRecord>) -> Vec<NodeRecord> {
-    let known: HashSet<String> = nodes.iter().map(|node| node.id.clone()).collect();
-    let mut children: HashMap<Option<String>, Vec<NodeRecord>> = HashMap::new();
-    for node in nodes {
-        let parent = node
-            .parent_id
-            .clone()
-            .filter(|parent| known.contains(parent));
-        children.entry(parent).or_default().push(node);
-    }
-    for siblings in children.values_mut() {
-        siblings.sort_by(|a, b| (&b.position, &b.id).cmp(&(&a.position, &a.id)));
-    }
-    let mut ordered = Vec::with_capacity(known.len());
-    let mut stack = children.remove(&None).unwrap_or_default();
-    while let Some(node) = stack.pop() {
-        if let Some(kids) = children.remove(&Some(node.id.clone())) {
-            stack.extend(kids);
-        }
-        ordered.push(node);
-    }
-    ordered
 }
 
 fn title_of(preamble: &str) -> Option<String> {

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 orgsync-core.workspace = true
+orgsync-protocol = { workspace = true, features = ["sqlx"] }
 anyhow.workspace = true
 axum.workspace = true
 chrono = { workspace = true, features = ["clock"] }

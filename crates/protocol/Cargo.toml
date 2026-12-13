@@ -1,0 +1,12 @@
+[package]
+name = "orgsync-protocol"
+version.workspace = true
+edition.workspace = true
+
+[features]
+sqlx = ["dep:sqlx"]
+
+[dependencies]
+orgsync-core.workspace = true
+serde.workspace = true
+sqlx = { workspace = true, optional = true }

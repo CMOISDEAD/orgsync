@@ -244,9 +244,31 @@ orgsync-server --db orgsync.db serve --bind 127.0.0.1:7878
 
 `axum`, `tokio`, `sqlx` (SQLite, WAL, embedded migrations), `serde`, `uuid` (v7), `tracing`, `clap`. Deployment: single binary or Docker image; Tailscale for access; `litestream` for backups.
 
-## Phase 2 — CLI (outline)
+## Phase 2 — CLI
 
-- Local state in `.orgsync/state.db`: cursor, snapshot of `{node_id, version, raw}` per node, `path → document_id`, pending mutations.
-- `orgsync sync`: parse files → inject missing `:ID:` → diff against snapshot → enqueue mutations → push → pull → re-render changed documents.
-- Before writing a file, compare its hash with the one read at the start; if it changed, skip it and retry on the next sync.
-- Neovim: `BufWritePost *.org` runs `orgsync sync` in the background, then `:checktime`.
+Binary `orgsync`. Config at `$XDG_CONFIG_HOME/orgsync/config.toml` (`server`, `token`, `root`, default `~/org`, mode 600); state at `$XDG_STATE_HOME/orgsync/state.json`. `ORGSYNC_CONFIG` and `ORGSYNC_STATE` override both paths.
+
+### State
+
+JSON snapshot of what the device last agreed with the server: `cursor`, documents (`path`, `preamble`, `version`), nodes (`document_id`, `parent_id`, `position`, `level`, `raw`, `version`), `pending` mutations and document `aliases`. Written atomically; a file lock (`state.lock`) keeps a single sync at a time.
+
+### `orgsync sync`
+
+1. Scan `*.org` under the root, skipping hidden entries.
+2. Give every headline an `:ID:`; duplicated IDs (copy-pasted headlines) get a fresh one. Files are rewritten only if an ID was added.
+3. Diff against the snapshot and enqueue mutations in order: document upserts, node upserts, node deletes, document deletes. A file maps to a document by path, so a renamed file is a new document plus moved headlines.
+4. Positions: a headline keeps its stored position while the order among its siblings still holds; otherwise it gets a new one between its neighbours.
+5. The snapshot takes the local state at once and `pending` is saved before any network call, so a crash or going offline never loses work.
+6. Push `pending` in batches of 200 and apply each result: `applied` stores the new version; `merged` or `conflict` replace the snapshot entry and mark the document for re-rendering; `path_taken` maps the local document to the existing server document (alias), and node upserts rejected as `unknown_document` are requeued with fresh mutation ids.
+7. Pull only once `pending` is empty, until `has_more` is false.
+8. Re-render the affected documents from the snapshot. A file is written or removed only if its content is still what was read in step 1; otherwise it is skipped with a warning and picked up next time.
+
+Offline: the queue stays, the process exits with code `3`, and the next sync pushes it (stale bases merge on the server).
+
+### Other commands
+
+- `orgsync agenda [--days N]`: computed locally from the files, works offline.
+- `orgsync status`: server, root, cursor, counts, pending changes.
+- `orgsync init --server URL --token TOKEN [--root DIR]`.
+
+Neovim wiring: [neovim.md](neovim.md).

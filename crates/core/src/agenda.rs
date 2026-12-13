@@ -43,18 +43,24 @@ pub fn agenda(
         let pending = !view.is_done && today_in_range;
 
         if let Some(scheduled) = &view.planning.scheduled {
+            let overdue = pending && scheduled.date < today;
             for date in scheduled.occurrences(from, to) {
-                push(date, scheduled.time, AgendaKind::Scheduled);
+                if !(overdue && date == today) {
+                    push(date, scheduled.time, AgendaKind::Scheduled);
+                }
             }
-            if pending && scheduled.date < today {
+            if overdue {
                 let days = (today - scheduled.date).num_days();
                 push(today, scheduled.time, AgendaKind::ScheduledPast { days });
             }
         }
 
         if let Some(deadline) = &view.planning.deadline {
+            let overdue = pending && deadline.date < today;
             for date in deadline.occurrences(from, to) {
-                push(date, deadline.time, AgendaKind::Deadline);
+                if !(overdue && date == today) {
+                    push(date, deadline.time, AgendaKind::Deadline);
+                }
             }
             if pending {
                 let days = (deadline.date - today).num_days();
