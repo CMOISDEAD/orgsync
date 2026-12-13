@@ -3,9 +3,13 @@ name = "orgsync-core"
 version.workspace = true
 edition.workspace = true
 
+[features]
+openapi = ["dep:utoipa"]
+
 [dependencies]
 chrono.workspace = true
 diffy.workspace = true
 regex.workspace = true
 serde.workspace = true
 uuid.workspace = true
+utoipa = { workspace = true, optional = true }

@@ -215,7 +215,7 @@ DELETE /v1/nodes/{id}                deletes the subtree
 GET    /v1/agenda?from=&to=&today=   range up to 400 days; today defaults to server local date
 ```
 
-Actions go through the same mutation pipeline, so they produce seqs and revisions like any push. `ID` cannot be set through `set_property`. Deferred to Phase 3 with the web: `move`, `stats`, OpenAPI via `utoipa`.
+Actions go through the same mutation pipeline, so they produce seqs and revisions like any push. `ID` cannot be set through `set_property`. Phase 3 adds `move`, `stats` and the OpenAPI spec (see below).
 
 ### Implementation notes
 
@@ -272,3 +272,40 @@ Offline: the queue stays, the process exits with code `3`, and the next sync pus
 - `orgsync init --server URL --token TOKEN [--root DIR]`.
 
 Neovim wiring: [neovim.md](neovim.md).
+
+## Phase 3 — web
+
+`apps/web`: Vite, React 19, TypeScript, Tailwind v4, shadcn/ui, TanStack Query, react-router, openapi-fetch, recharts (through shadcn `chart`). Online-only; every write goes through the action API.
+
+### API additions
+
+```
+GET    /openapi.json                 unauthenticated
+POST   /v1/nodes/{id}/move           { parent_id?, after_id? }; subtree levels shift with the node
+GET    /v1/stats?today=&days=        open, done, overdue, due within 7 days, scheduled up to today,
+                                     counts per keyword / document / top 10 tags, completed per day (1..=90 days)
+```
+
+- `move` rejects moving a node into its own subtree or under a parent from another document. The new position is fractional between `after_id` and its next sibling (first child when `after_id` is null).
+- `DocumentSummary` and `DocumentDetail` carry `todo: { todo, done }`, the document's keywords; `NodeView` carries `body`.
+- The spec is generated with `utoipa` behind the `openapi` feature of core and protocol. `crates/server/openapi.json` is committed and a test fails when it drifts: regenerate with `UPDATE_OPENAPI=1 cargo test -p orgsync-server`, then `pnpm gen:api` in `apps/web`.
+
+### Serving
+
+`orgsync-server serve --web-dir apps/web/dist` (or `ORGSYNC_WEB_DIR`) serves the built app from the same origin, with an `index.html` fallback for client routes. In development `pnpm dev` proxies `/v1` and `/health` to `ORGSYNC_API` (default `http://127.0.0.1:7878`).
+
+### Auth
+
+The web signs in with a device token pasted once (`orgsync-server device add web`), kept in `localStorage` and sent as a bearer token; a 401 signs out.
+
+### Screens
+
+| Route | Content |
+|---|---|
+| `/` | KPI tiles, completed per day (chart and table view), progress per document, open headings per tag |
+| `/agenda` | Week view (Monday first), same semantics as the CLI agenda, quick done toggle |
+| `/tasks` | Every TODO heading; text search, state, document and tag filters kept in the URL |
+| `/documents/:id` | Outline with collapse, edit sheet (state, priority, title, tags, scheduled, deadline, notes), add, delete, move up/down, promote/demote, rendered `.org` source |
+
+Charts follow one series per chart in a single hue, status colors only with icon and label, and a dark mode with its own steps.
+

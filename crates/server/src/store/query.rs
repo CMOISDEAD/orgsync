@@ -1,6 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, TimeDelta};
 use orgsync_core::TodoConfig;
 use orgsync_protocol::{in_tree_order, render_document};
 use sqlx::{QueryBuilder, Sqlite};
@@ -9,11 +9,14 @@ use super::Store;
 use super::records::NODE_COLUMNS;
 use crate::error::{AppError, AppResult};
 use crate::model::{
-    AgendaItem, AgendaQuery, DocumentDetail, DocumentRecord, DocumentSummary, NodeDetail,
-    NodeFilter, NodeRecord,
+    AgendaItem, AgendaQuery, DayCount, DocumentCount, DocumentDetail, DocumentRecord,
+    DocumentSummary, KeywordCount, NodeDetail, NodeFilter, NodeRecord, Stats, TagCount,
 };
 
 const MAX_AGENDA_DAYS: i64 = 400;
+const MAX_STATS_DAYS: i64 = 90;
+const DUE_SOON_DAYS: i64 = 7;
+const TOP_TAGS: usize = 10;
 
 impl Store {
     pub async fn list_documents(&self) -> AppResult<Vec<DocumentSummary>> {
@@ -34,6 +37,7 @@ impl Store {
             .map(
                 |(id, path, preamble, version, open, done)| DocumentSummary {
                     title: title_of(&preamble),
+                    todo: TodoConfig::from_text(&preamble).into(),
                     id,
                     path,
                     version,
@@ -52,6 +56,7 @@ impl Store {
                 .into_iter()
                 .map(|record| NodeDetail::new(record, &config))
                 .collect(),
+            todo: config.into(),
             document,
         })
     }
@@ -137,6 +142,93 @@ impl Store {
                 }
             })
             .collect())
+    }
+
+    pub async fn stats(&self, today: NaiveDate, days: i64) -> AppResult<Stats> {
+        let days = days.clamp(1, MAX_STATS_DAYS);
+        let first_day = today - TimeDelta::days(days - 1);
+        let due_limit = today + TimeDelta::days(DUE_SOON_DAYS);
+        let documents = self.live_documents().await?;
+        let mut stats = Stats::default();
+        let mut completed: BTreeMap<NaiveDate, i64> = (0..days)
+            .map(|offset| (first_day + TimeDelta::days(offset), 0))
+            .collect();
+        let mut keywords: BTreeMap<(bool, String), i64> = BTreeMap::new();
+        let mut per_document: BTreeMap<&str, (i64, i64)> = BTreeMap::new();
+        let mut tags: HashMap<String, i64> = HashMap::new();
+
+        let details = self.search_nodes(NodeFilter::default()).await?;
+        for detail in &details {
+            let view = &detail.view;
+            let Some(keyword) = &view.keyword else {
+                continue;
+            };
+            *keywords.entry((view.is_done, keyword.clone())).or_default() += 1;
+            let counts = per_document.entry(&detail.record.document_id).or_default();
+            if view.is_done {
+                stats.done += 1;
+                counts.1 += 1;
+                if let Some(closed) = &view.planning.closed
+                    && let Some(count) = completed.get_mut(&closed.date)
+                {
+                    *count += 1;
+                }
+                continue;
+            }
+            stats.open += 1;
+            counts.0 += 1;
+            if let Some(deadline) = &view.planning.deadline {
+                if deadline.date < today {
+                    stats.overdue += 1;
+                } else if deadline.date <= due_limit {
+                    stats.due_soon += 1;
+                }
+            }
+            if view
+                .planning
+                .scheduled
+                .as_ref()
+                .is_some_and(|scheduled| scheduled.date <= today)
+            {
+                stats.scheduled += 1;
+            }
+            for tag in &view.tags {
+                *tags.entry(tag.clone()).or_default() += 1;
+            }
+        }
+
+        stats.by_keyword = keywords
+            .into_iter()
+            .map(|((done, keyword), count)| KeywordCount {
+                keyword,
+                done,
+                count,
+            })
+            .collect();
+        stats.by_document = per_document
+            .into_iter()
+            .filter_map(|(id, (open, done))| {
+                Some(DocumentCount {
+                    path: documents.get(id)?.path.clone(),
+                    document_id: id.to_string(),
+                    open,
+                    done,
+                })
+            })
+            .collect();
+        stats.by_document.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut by_tag: Vec<TagCount> = tags
+            .into_iter()
+            .map(|(tag, open)| TagCount { tag, open })
+            .collect();
+        by_tag.sort_by(|a, b| b.open.cmp(&a.open).then_with(|| a.tag.cmp(&b.tag)));
+        by_tag.truncate(TOP_TAGS);
+        stats.by_tag = by_tag;
+        stats.completed = completed
+            .into_iter()
+            .map(|(date, count)| DayCount { date, count })
+            .collect();
+        Ok(stats)
     }
 
     async fn document_tree(&self, id: &str) -> AppResult<(DocumentRecord, Vec<NodeRecord>)> {

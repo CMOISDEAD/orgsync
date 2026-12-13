@@ -5,8 +5,10 @@ edition.workspace = true
 
 [features]
 sqlx = ["dep:sqlx"]
+openapi = ["dep:utoipa", "orgsync-core/openapi"]
 
 [dependencies]
 orgsync-core.workspace = true
 serde.workspace = true
 sqlx = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }

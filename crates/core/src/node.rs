@@ -16,6 +16,7 @@ pub struct Node {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct NodeView {
     pub id: Option<String>,
     pub level: usize,
@@ -25,7 +26,9 @@ pub struct NodeView {
     pub title: String,
     pub tags: Vec<String>,
     pub planning: Planning,
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<Vec<String>>))]
     pub properties: Vec<(String, String)>,
+    pub body: String,
 }
 
 struct Layout {
@@ -108,6 +111,7 @@ impl Node {
             tags: headline.tags,
             planning: self.planning(),
             properties: self.properties(),
+            body: self.body().to_string(),
         }
     }
 

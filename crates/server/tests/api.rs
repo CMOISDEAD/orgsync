@@ -412,3 +412,188 @@ async fn actions_apply_org_semantics_and_feed_the_agenda() {
         (json!(1), json!(0))
     );
 }
+
+impl Harness {
+    async fn create(
+        &self,
+        token: &str,
+        document_id: &Value,
+        title: &str,
+        keyword: Option<&str>,
+    ) -> String {
+        let node = self
+            .json(
+                "POST",
+                "/v1/nodes",
+                token,
+                Some(json!({ "document_id": document_id, "title": title, "keyword": keyword })),
+            )
+            .await;
+        node["id"].as_str().unwrap().to_string()
+    }
+
+    async fn action(&self, token: &str, id: &str, action: Value) -> Value {
+        self.json(
+            "POST",
+            &format!("/v1/nodes/{id}/actions"),
+            token,
+            Some(action),
+        )
+        .await
+    }
+
+    async fn headlines(&self, token: &str, document_id: &Value) -> Vec<String> {
+        let org = self
+            .text(
+                &format!("/v1/documents/{}/org", document_id.as_str().unwrap()),
+                token,
+            )
+            .await;
+        org.lines()
+            .filter(|line| line.starts_with('*'))
+            .map(str::to_string)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn moving_nodes_reorders_and_reparents_subtrees() {
+    let harness = Harness::new().await;
+    let token = harness.token("web").await;
+    let document = harness
+        .json(
+            "POST",
+            "/v1/documents",
+            &token,
+            Some(json!({ "path": "tree.org" })),
+        )
+        .await;
+    let a = harness.create(&token, &document["id"], "A", None).await;
+    let b = harness.create(&token, &document["id"], "B", None).await;
+    let c = harness.create(&token, &document["id"], "C", None).await;
+    let child = harness
+        .json(
+            "POST",
+            "/v1/nodes",
+            &token,
+            Some(json!({ "document_id": document["id"], "parent_id": a, "title": "A1" })),
+        )
+        .await;
+
+    let move_to = |id: &str| format!("/v1/nodes/{id}/move");
+    harness
+        .json(
+            "POST",
+            &move_to(&c),
+            &token,
+            Some(json!({ "parent_id": null, "after_id": null })),
+        )
+        .await;
+    harness
+        .json(
+            "POST",
+            &move_to(&a),
+            &token,
+            Some(json!({ "parent_id": b, "after_id": null })),
+        )
+        .await;
+    assert_eq!(
+        harness.headlines(&token, &document["id"]).await,
+        ["* C", "* B", "** A", "*** A1"]
+    );
+
+    let cycle = harness
+        .send(
+            "POST",
+            &move_to(&a),
+            Some(&token),
+            Some(json!({ "parent_id": child["id"] })),
+        )
+        .await;
+    assert_eq!(cycle.0, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn stats_summarize_open_done_and_deadlines() {
+    let harness = Harness::new().await;
+    let token = harness.token("web").await;
+    let document = harness
+        .json(
+            "POST",
+            "/v1/documents",
+            &token,
+            Some(json!({ "path": "work.org" })),
+        )
+        .await;
+    let late = harness
+        .create(&token, &document["id"], "Late", Some("TODO"))
+        .await;
+    let soon = harness
+        .create(&token, &document["id"], "Soon", Some("TODO"))
+        .await;
+    let finished = harness
+        .create(&token, &document["id"], "Finished", Some("TODO"))
+        .await;
+    harness
+        .create(&token, &document["id"], "Plain note", None)
+        .await;
+    let deadline = |date: &str| json!({ "action": "set_planning", "kind": "deadline", "timestamp": format!("<{date}>") });
+    harness.action(&token, &late, deadline("2026-12-01")).await;
+    harness.action(&token, &soon, deadline("2026-12-16")).await;
+    harness
+        .action(
+            &token,
+            &late,
+            json!({ "action": "set_tags", "tags": ["backend"] }),
+        )
+        .await;
+    harness
+        .action(
+            &token,
+            &finished,
+            json!({ "action": "set_todo", "keyword": "DONE" }),
+        )
+        .await;
+
+    let today = chrono::Local::now().date_naive();
+    let stats = harness
+        .json(
+            "GET",
+            &format!("/v1/stats?today={today}&days=7"),
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(
+        (stats["open"].clone(), stats["done"].clone()),
+        (json!(2), json!(1))
+    );
+    assert_eq!(stats["by_tag"], json!([{ "tag": "backend", "open": 1 }]));
+    assert_eq!(stats["completed"].as_array().unwrap().len(), 7);
+    assert_eq!(
+        stats["completed"][6],
+        json!({ "date": today.to_string(), "count": 1 })
+    );
+
+    let fixed = harness
+        .json("GET", "/v1/stats?today=2026-12-13", &token, None)
+        .await;
+    assert_eq!(
+        (fixed["overdue"].clone(), fixed["due_soon"].clone()),
+        (json!(1), json!(1))
+    );
+}
+
+#[test]
+fn committed_openapi_spec_matches_the_code() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.json");
+    let generated = format!("{}\n", orgsync_server::openapi_json());
+    if std::env::var_os("UPDATE_OPENAPI").is_some() {
+        std::fs::write(path, &generated).unwrap();
+    }
+    let committed = std::fs::read_to_string(path).unwrap();
+    assert!(
+        committed == generated,
+        "openapi.json is stale; run `UPDATE_OPENAPI=1 cargo test -p orgsync-server`"
+    );
+}

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::timestamp::Timestamp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PlanningKind {
     Scheduled,
@@ -31,6 +32,7 @@ impl PlanningKind {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Planning {
     pub scheduled: Option<Timestamp>,
     pub deadline: Option<Timestamp>,

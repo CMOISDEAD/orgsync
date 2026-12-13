@@ -6,6 +6,7 @@ use crate::node::NodeView;
 pub const DEFAULT_DEADLINE_WARNING_DAYS: i64 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgendaKind {
     DeadlineOverdue { days: i64 },

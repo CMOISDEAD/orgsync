@@ -4,12 +4,12 @@ use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use super::Store;
-use super::records::{last_child_position, load_document, load_node};
+use super::records::{last_child_position, load_document, load_node, subtree_ids};
 use super::sync::apply;
 use crate::error::{AppError, AppResult};
 use crate::model::{
-    CreateDocument, CreateNode, Device, DocumentRecord, Mutation, MutationResult, NodeAction,
-    NodeDetail, NodeRecord, NodeUpsert,
+    CreateDocument, CreateNode, Device, DocumentRecord, MoveNode, Mutation, MutationResult,
+    NodeAction, NodeDetail, NodeRecord, NodeUpsert,
 };
 
 impl Store {
@@ -101,6 +101,96 @@ impl Store {
         let detail = commit_node(&mut tx, device, upsert, &document).await?;
         tx.commit().await?;
         Ok(detail)
+    }
+
+    pub async fn move_node(
+        &self,
+        device: &Device,
+        node_id: &str,
+        request: MoveNode,
+    ) -> AppResult<NodeDetail> {
+        let _guard = self.write_lock.lock().await;
+        let mut tx = self.pool.begin().await?;
+        let (current, document) = live_node(&mut tx, node_id).await?;
+        let subtree = subtree_ids(&mut tx, node_id).await?;
+        let level = match &request.parent_id {
+            Some(parent_id) if subtree.contains(parent_id) => {
+                return Err(AppError::BadRequest(
+                    "cannot move a node into itself".into(),
+                ));
+            }
+            Some(parent_id) => {
+                let (parent, _) = live_node(&mut tx, parent_id).await?;
+                if parent.document_id != current.document_id {
+                    return Err(AppError::BadRequest(
+                        "parent belongs to another document".into(),
+                    ));
+                }
+                parent.level + 1
+            }
+            None => 1,
+        };
+
+        let siblings: Vec<(String, String)> = sqlx::query_as(
+            "SELECT id, position FROM nodes
+             WHERE document_id = ? AND parent_id IS ? AND deleted = 0 AND id != ?
+             ORDER BY position, id",
+        )
+        .bind(&current.document_id)
+        .bind(&request.parent_id)
+        .bind(node_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let (before, after) = match &request.after_id {
+            None => (None, siblings.first()),
+            Some(after_id) => {
+                let index = siblings
+                    .iter()
+                    .position(|(id, _)| id == after_id)
+                    .ok_or_else(|| AppError::BadRequest("after_id is not a sibling".into()))?;
+                (siblings.get(index), siblings.get(index + 1))
+            }
+        };
+        let position = position_between(
+            before.map(|(_, position)| position.as_str()),
+            after.map(|(_, position)| position.as_str()),
+        );
+
+        let delta = level - current.level;
+        let moved = NodeUpsert {
+            node_id: current.id.clone(),
+            base_version: Some(current.version),
+            document_id: current.document_id.clone(),
+            parent_id: request.parent_id,
+            position,
+            level,
+            raw: current.raw,
+        };
+        expect_applied(apply(&mut tx, Some(&device.id), Mutation::UpsertNode(moved)).await?)?;
+        if delta != 0 {
+            for descendant_id in subtree.iter().filter(|id| *id != node_id) {
+                let Some(descendant) = load_node(&mut tx, descendant_id).await? else {
+                    continue;
+                };
+                let shifted = NodeUpsert {
+                    node_id: descendant.id,
+                    base_version: Some(descendant.version),
+                    document_id: descendant.document_id,
+                    parent_id: descendant.parent_id,
+                    position: descendant.position,
+                    level: descendant.level + delta,
+                    raw: descendant.raw,
+                };
+                expect_applied(
+                    apply(&mut tx, Some(&device.id), Mutation::UpsertNode(shifted)).await?,
+                )?;
+            }
+        }
+        let record = load_node(&mut tx, node_id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+        tx.commit().await?;
+        Ok(NodeDetail::new(record, &document.todo_config()))
     }
 
     pub async fn delete_node(&self, device: &Device, node_id: &str) -> AppResult<()> {
