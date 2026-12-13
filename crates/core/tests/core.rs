@@ -262,3 +262,19 @@ fn custom_todo_keywords() {
         (None, "Plain heading")
     );
 }
+
+#[test]
+fn positions_sort_between_neighbours() {
+    let first = orgsync_core::position_between(None, None);
+    let last = orgsync_core::position_between(Some(&first), None);
+    let middle = orgsync_core::position_between(Some(&first), Some(&last));
+    let tight = orgsync_core::position_between(Some(&first), Some(&middle));
+    assert!(first < tight && tight < middle && middle < last);
+
+    let mut previous = String::new();
+    for _ in 0..200 {
+        let next = orgsync_core::position_between(Some(&previous), None);
+        assert!(next > previous && !next.ends_with('0'));
+        previous = next;
+    }
+}

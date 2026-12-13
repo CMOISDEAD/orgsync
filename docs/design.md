@@ -1,4 +1,4 @@
-# orgsync — Design (Phase 0 & 1)
+# orgsync — Design
 
 Working name: `orgsync`. Single-user, self-hosted org-mode sync server. The server is the source of truth; clients work offline and reconcile on reconnect.
 
@@ -200,27 +200,49 @@ Server, per mutation, in one transaction:
 Online clients do not need core logic; the server runs it:
 
 ```
-GET   /v1/agenda?from=&to=
-GET   /v1/documents
-GET   /v1/documents/{id}
-GET   /v1/nodes?keyword=&tag=&q=
-POST  /v1/nodes/{id}/actions/{set-keyword|schedule|deadline|tags|priority|title|body}
-POST  /v1/nodes
-POST  /v1/nodes/{id}/move
-DELETE /v1/nodes/{id}
-GET   /v1/stats
+GET    /health                       unauthenticated
+POST   /v1/sync/push
+GET    /v1/sync/pull?since=&limit=
+GET    /v1/documents                 summaries: title, open/done counts
+POST   /v1/documents                 { path, preamble? }
+GET    /v1/documents/{id}            document + nodes in tree order with parsed views
+GET    /v1/documents/{id}/org        rendered .org text
+GET    /v1/nodes?document_id=&keyword=&tag=&done=&q=
+POST   /v1/nodes                     { document_id, parent_id?, title, keyword? }, appended as last child
+POST   /v1/nodes/{id}/actions        { "action": "set_todo" | "set_priority" | "set_title" | "set_tags"
+                                       | "set_planning" | "set_property" | "set_body", ... }
+DELETE /v1/nodes/{id}                deletes the subtree
+GET    /v1/agenda?from=&to=&today=   range up to 400 days; today defaults to server local date
 ```
 
-Actions go through the same mutation pipeline, so they produce seqs and revisions like any push.
+Actions go through the same mutation pipeline, so they produce seqs and revisions like any push. `ID` cannot be set through `set_property`. Deferred to Phase 3 with the web: `move`, `stats`, OpenAPI via `utoipa`.
+
+### Implementation notes
+
+- Writes are serialized by an in-process mutex; each pushed mutation runs in its own transaction, so a partial push keeps what was applied and a retry is idempotent.
+- `revisions` stores node raws and document preambles in one table keyed by entity id.
+- The global counter lives in a single-row `sequence` table; every write (including each tombstone in a cascade) takes a new seq.
+- Documents: a stale `upsert_document` merges the preamble with `diffy`; the server path wins. A path already used by another live document is rejected as `path_taken:<id>`; the CLI resolves it in Phase 2.
+- The server derives a document's TODO keywords from its preamble only.
+- Push results: `applied`, `merged` (current record returned), `conflict` (current record plus `conflict_node_id` for node forks), `ignored` (unknown entity on delete), `rejected` (reason).
 
 ### Auth
 
-- `orgsync-server device add <name>` prints a random 32-byte token once; the server stores its SHA-256.
-- `Authorization: Bearer <token>`; revocation via `device revoke`.
+- `orgsync-server device add <name>` prints a random 32-byte token (`osk_…`) once; the server stores its SHA-256.
+- `Authorization: Bearer <token>`; `device list`, `device revoke <id>`.
+
+### Running
+
+```
+orgsync-server --db orgsync.db device add laptop
+orgsync-server --db orgsync.db serve --bind 127.0.0.1:7878
+```
+
+`ORGSYNC_DB` and `ORGSYNC_BIND` work as env vars. To reach it from other devices over Tailscale, bind to the Tailscale address or `0.0.0.0`.
 
 ### Stack
 
-`axum`, `tokio`, `sqlx` (SQLite, WAL), `serde`, `uuid` (v7), `utoipa`, `tracing`, `clap`. Deployment: single binary or Docker image; Tailscale for access; `litestream` for backups.
+`axum`, `tokio`, `sqlx` (SQLite, WAL, embedded migrations), `serde`, `uuid` (v7), `tracing`, `clap`. Deployment: single binary or Docker image; Tailscale for access; `litestream` for backups.
 
 ## Phase 2 — CLI (outline)
 

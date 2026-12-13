@@ -38,6 +38,9 @@ impl Document {
     pub fn render(&self) -> String {
         let mut text = self.preamble.clone();
         for node in &self.nodes {
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
             text.push_str(&"*".repeat(node.level));
             text.push(' ');
             text.push_str(&node.raw);

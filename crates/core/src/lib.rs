@@ -5,6 +5,7 @@ mod lines;
 mod merge;
 mod node;
 mod planning;
+mod position;
 mod timestamp;
 mod todo;
 
@@ -14,5 +15,6 @@ pub use headline::Headline;
 pub use merge::{Field, MergeOutcome, merge3};
 pub use node::{Node, NodeView};
 pub use planning::{Planning, PlanningKind};
+pub use position::position_between;
 pub use timestamp::{Interval, RepeatKind, Repeater, Timestamp, Unit};
 pub use todo::TodoConfig;

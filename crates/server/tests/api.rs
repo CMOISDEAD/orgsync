@@ -1,0 +1,414 @@
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use http_body_util::BodyExt;
+use orgsync_server::{Store, router};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+struct Harness {
+    app: Router,
+    store: Store,
+}
+
+impl Harness {
+    async fn new() -> Self {
+        let store = Store::open(":memory:").await.unwrap();
+        Self {
+            app: router(store.clone()),
+            store,
+        }
+    }
+
+    async fn token(&self, name: &str) -> String {
+        self.store.add_device(name).await.unwrap().1
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> (StatusCode, String) {
+        let mut builder = Request::builder().method(method).uri(uri);
+        if let Some(token) = token {
+            builder = builder.header("authorization", format!("Bearer {token}"));
+        }
+        let body = match body {
+            Some(value) => {
+                builder = builder.header("content-type", "application/json");
+                Body::from(value.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = self
+            .app
+            .clone()
+            .oneshot(builder.body(body).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(bytes.to_vec()).unwrap())
+    }
+
+    async fn json(&self, method: &str, uri: &str, token: &str, body: Option<Value>) -> Value {
+        let (status, text) = self.send(method, uri, Some(token), body).await;
+        assert!(status.is_success(), "{method} {uri} -> {status}: {text}");
+        serde_json::from_str(&text).unwrap_or(Value::Null)
+    }
+
+    async fn text(&self, uri: &str, token: &str) -> String {
+        let (status, text) = self.send("GET", uri, Some(token), None).await;
+        assert!(status.is_success(), "{uri} -> {status}: {text}");
+        text
+    }
+
+    async fn push(&self, token: &str, mutations: Value) -> Vec<Value> {
+        let response = self
+            .json(
+                "POST",
+                "/v1/sync/push",
+                token,
+                Some(json!({ "mutations": mutations })),
+            )
+            .await;
+        response["results"].as_array().unwrap().clone()
+    }
+
+    async fn seed(&self, token: &str) {
+        let results = self
+            .push(
+                token,
+                json!([
+                    document_upsert(),
+                    node_upsert("m1", "n1", None, None, 1, "TODO Task\n"),
+                    node_upsert("m2", "n2", None, Some("n1"), 2, "Child\n"),
+                ]),
+            )
+            .await;
+        assert!(
+            results.iter().all(|result| result["status"] == "applied"),
+            "{results:?}"
+        );
+    }
+}
+
+fn document_upsert() -> Value {
+    json!({
+        "mutation_id": "m-doc", "kind": "upsert_document", "document_id": "d1",
+        "base_version": null, "path": "work/sprint.org", "preamble": "#+TITLE: Sprint\n"
+    })
+}
+
+fn node_upsert(
+    mutation_id: &str,
+    node_id: &str,
+    base: Option<i64>,
+    parent: Option<&str>,
+    level: i64,
+    raw: &str,
+) -> Value {
+    json!({
+        "mutation_id": mutation_id, "kind": "upsert_node", "node_id": node_id, "base_version": base,
+        "document_id": "d1", "parent_id": parent, "position": "V", "level": level, "raw": raw
+    })
+}
+
+#[tokio::test]
+async fn rejects_missing_unknown_and_revoked_tokens() {
+    let harness = Harness::new().await;
+    let (device, token) = harness.store.add_device("laptop").await.unwrap();
+
+    assert_eq!(
+        harness.send("GET", "/health", None, None).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        harness.send("GET", "/v1/documents", None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        harness
+            .send("GET", "/v1/documents", Some("osk_bad"), None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        harness
+            .send("GET", "/v1/documents", Some(&token), None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    assert!(harness.store.revoke_device(&device.id).await.unwrap());
+    assert_eq!(
+        harness
+            .send("GET", "/v1/documents", Some(&token), None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn push_is_idempotent_and_pull_pages_by_seq() {
+    let harness = Harness::new().await;
+    let (laptop, phone) = (harness.token("laptop").await, harness.token("phone").await);
+    harness.seed(&laptop).await;
+
+    let replay = harness
+        .push(
+            &laptop,
+            json!([
+                document_upsert(),
+                node_upsert("m1", "n1", None, None, 1, "TODO Task\n")
+            ]),
+        )
+        .await;
+    assert_eq!(
+        replay[0],
+        json!({ "status": "applied", "version": 1, "seq": 1 })
+    );
+    assert_eq!(
+        replay[1],
+        json!({ "status": "applied", "version": 1, "seq": 2 })
+    );
+
+    let everything = harness
+        .json("GET", "/v1/sync/pull?since=0", &phone, None)
+        .await;
+    assert_eq!(
+        (
+            everything["documents"].as_array().unwrap().len(),
+            everything["nodes"].as_array().unwrap().len()
+        ),
+        (1, 2)
+    );
+    assert_eq!(
+        (
+            everything["next_since"].clone(),
+            everything["has_more"].clone()
+        ),
+        (json!(3), json!(false))
+    );
+
+    let first = harness
+        .json("GET", "/v1/sync/pull?since=0&limit=2", &phone, None)
+        .await;
+    assert_eq!(
+        (first["next_since"].clone(), first["has_more"].clone()),
+        (json!(2), json!(true))
+    );
+    let rest = harness
+        .json("GET", "/v1/sync/pull?since=2&limit=2", &phone, None)
+        .await;
+    assert_eq!(rest["nodes"][0]["id"], "n2");
+    assert_eq!(rest["has_more"], false);
+
+    let org = harness.text("/v1/documents/d1/org", &phone).await;
+    assert_eq!(org, "#+TITLE: Sprint\n* TODO Task\n** Child\n");
+}
+
+#[tokio::test]
+async fn stale_pushes_merge_or_fork_a_conflict_copy() {
+    let harness = Harness::new().await;
+    let (laptop, phone) = (harness.token("laptop").await, harness.token("phone").await);
+    let original = "TODO Task\n  SCHEDULED: <2026-12-14 Mon>\n";
+    harness
+        .push(
+            &laptop,
+            json!([
+                document_upsert(),
+                node_upsert("m1", "n1", None, None, 1, original)
+            ]),
+        )
+        .await;
+
+    harness
+        .push(
+            &laptop,
+            json!([node_upsert(
+                "m2",
+                "n1",
+                Some(1),
+                None,
+                1,
+                "TODO Task\n  SCHEDULED: <2026-12-15 Tue>\n"
+            )]),
+        )
+        .await;
+    let merged = harness
+        .push(
+            &phone,
+            json!([node_upsert(
+                "p1",
+                "n1",
+                Some(1),
+                None,
+                1,
+                "TODO Task :x:\n  SCHEDULED: <2026-12-14 Mon>\n"
+            )]),
+        )
+        .await;
+    assert_eq!(merged[0]["status"], "merged");
+    assert_eq!(
+        merged[0]["record"]["raw"],
+        "TODO Task :x:\n  SCHEDULED: <2026-12-15 Tue>\n"
+    );
+    assert_eq!(merged[0]["record"]["version"], 3);
+
+    harness
+        .push(
+            &laptop,
+            json!([node_upsert(
+                "m3",
+                "n1",
+                Some(3),
+                None,
+                1,
+                "TODO A title :x:\n  SCHEDULED: <2026-12-15 Tue>\n"
+            )]),
+        )
+        .await;
+    let conflict = harness
+        .push(
+            &phone,
+            json!([node_upsert(
+                "p2",
+                "n1",
+                Some(3),
+                None,
+                1,
+                "TODO B title :x:\n  SCHEDULED: <2026-12-15 Tue>\n"
+            )]),
+        )
+        .await;
+    assert_eq!(conflict[0]["status"], "conflict");
+    assert_eq!(
+        conflict[0]["record"]["raw"],
+        "TODO A title :x:\n  SCHEDULED: <2026-12-15 Tue>\n"
+    );
+
+    let copies = harness
+        .json("GET", "/v1/nodes?tag=CONFLICT", &laptop, None)
+        .await;
+    let copy = &copies[0];
+    assert_eq!(copy["id"], conflict[0]["conflict_node_id"]);
+    assert_eq!(copy["view"]["title"], "B title");
+    assert_eq!(copy["view"]["tags"], json!(["x", "CONFLICT"]));
+    assert_eq!(copy["view"]["id"], copy["id"]);
+}
+
+#[tokio::test]
+async fn deleting_a_node_tombstones_its_subtree() {
+    let harness = Harness::new().await;
+    let (laptop, phone) = (harness.token("laptop").await, harness.token("phone").await);
+    harness.seed(&laptop).await;
+
+    let stale = harness
+        .push(&laptop, json!([{ "mutation_id": "d0", "kind": "delete_node", "node_id": "n1", "base_version": 0 }]))
+        .await;
+    assert_eq!(stale[0]["status"], "conflict");
+
+    harness
+        .push(&laptop, json!([{ "mutation_id": "d1", "kind": "delete_node", "node_id": "n1", "base_version": 1 }]))
+        .await;
+    let changes = harness
+        .json("GET", "/v1/sync/pull?since=3", &phone, None)
+        .await;
+    let deleted: Vec<(&str, bool)> = changes["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| {
+            (
+                node["id"].as_str().unwrap(),
+                node["deleted"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(deleted, [("n1", true), ("n2", true)]);
+    assert_eq!(
+        harness.text("/v1/documents/d1/org", &phone).await,
+        "#+TITLE: Sprint\n"
+    );
+}
+
+#[tokio::test]
+async fn actions_apply_org_semantics_and_feed_the_agenda() {
+    let harness = Harness::new().await;
+    let token = harness.token("web").await;
+
+    let document = harness
+        .json(
+            "POST",
+            "/v1/documents",
+            &token,
+            Some(json!({ "path": "home.org", "preamble": "#+TITLE: Home\n" })),
+        )
+        .await;
+    let node = harness
+        .json(
+            "POST",
+            "/v1/nodes",
+            &token,
+            Some(json!({ "document_id": document["id"], "title": "Pay rent", "keyword": "TODO" })),
+        )
+        .await;
+    let actions = format!("/v1/nodes/{}/actions", node["id"].as_str().unwrap());
+
+    let invalid = harness
+        .send(
+            "POST",
+            &actions,
+            Some(&token),
+            Some(json!({ "action": "set_planning", "kind": "deadline", "timestamp": "tomorrow" })),
+        )
+        .await;
+    assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+
+    harness
+        .json("POST", &actions, &token, Some(json!({ "action": "set_planning", "kind": "deadline", "timestamp": "<2026-12-20 Sun +1m>" })))
+        .await;
+    let done = harness
+        .json(
+            "POST",
+            &actions,
+            &token,
+            Some(json!({ "action": "set_todo", "keyword": "DONE" })),
+        )
+        .await;
+    assert_eq!(done["view"]["keyword"], "TODO");
+    assert_eq!(done["view"]["planning"]["deadline"]["date"], "2027-01-20");
+    assert_eq!(done["version"], 3);
+
+    let agenda = harness
+        .json(
+            "GET",
+            "/v1/agenda?from=2026-12-13&to=2027-01-31&today=2026-12-13",
+            &token,
+            None,
+        )
+        .await;
+    let entries = agenda.as_array().unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        (
+            entries[0]["date"].clone(),
+            entries[0]["kind"].clone(),
+            entries[0]["path"].clone()
+        ),
+        (json!("2027-01-20"), json!("deadline"), json!("home.org"))
+    );
+
+    let documents = harness.json("GET", "/v1/documents", &token, None).await;
+    assert_eq!(documents[0]["title"], "Home");
+    assert_eq!(
+        (documents[0]["open"].clone(), documents[0]["done"].clone()),
+        (json!(1), json!(0))
+    );
+}

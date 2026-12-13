@@ -1,0 +1,26 @@
+[package]
+name = "orgsync-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+orgsync-core.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+clap.workspace = true
+diffy.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tower.workspace = true
