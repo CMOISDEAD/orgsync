@@ -175,17 +175,15 @@ pub(super) async fn next_sibling_position(
     .await
 }
 
-pub(super) async fn last_child_position(
+pub(super) async fn live_nodes(
     conn: &mut SqliteConnection,
     document_id: &str,
-    parent_id: Option<&str>,
-) -> sqlx::Result<Option<String>> {
-    sqlx::query_scalar(
-        "SELECT MAX(position) FROM nodes WHERE document_id = ? AND parent_id IS ? AND deleted = 0",
-    )
+) -> sqlx::Result<Vec<NodeRecord>> {
+    sqlx::query_as(&format!(
+        "SELECT {NODE_COLUMNS} FROM nodes WHERE document_id = ? AND deleted = 0"
+    ))
     .bind(document_id)
-    .bind(parent_id)
-    .fetch_one(conn)
+    .fetch_all(conn)
     .await
 }
 

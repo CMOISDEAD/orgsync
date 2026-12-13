@@ -3,10 +3,10 @@ use std::process::ExitCode;
 use anyhow::Result;
 use chrono::Local;
 use clap::{Parser, Subcommand};
-use orgsync_cli::client::Client;
 use orgsync_cli::config::{self, Config, DEFAULT_ROOT};
 use orgsync_cli::engine::{self, Report};
-use orgsync_cli::state::{State, SyncBusy};
+use orgsync_replica::Client;
+use orgsync_replica::{State, SyncBusy};
 
 const EXIT_OFFLINE: u8 = 3;
 const EXIT_BUSY: u8 = 4;

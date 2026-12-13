@@ -20,8 +20,9 @@ Working name: `orgsync`. Single-user, self-hosted org-mode sync server. The serv
 ```
 crates/core     parser, renderer, node edits, repeaters, agenda, 3-way merge
 crates/server   axum + sqlx
-crates/cli      clap; sync, agenda, todo
-crates/ffi      uniffi bindings (Phase 4)
+crates/replica  offline replica shared by CLI and Android: state, push/pull, local edits
+crates/cli      clap; sync, agenda
+crates/mobile   uniffi bindings for Android
 apps/web
 apps/android
 ```
@@ -308,4 +309,42 @@ The web signs in with a device token pasted once (`orgsync-server device add web
 | `/documents/:id` | Outline with collapse, edit sheet (state, priority, title, tags, scheduled, deadline, notes), add, delete, move up/down, promote/demote, rendered `.org` source |
 
 Charts follow one series per chart in a single hue, status colors only with icon and label, and a dark mode with its own steps.
+
+## Phase 4 — Android
+
+`apps/android`: Kotlin, Jetpack Compose (Material 3), WorkManager, AlarmManager. All org logic and sync run in Rust through `crates/mobile` (uniffi, JNA); Kotlin only renders and schedules.
+
+### Shared crates
+
+- `orgsync-protocol` gained the node operations the server already ran (`NodeAction`, `apply_action`, `new_node`, `plan_move`, `subtree_ids`), so the server, the CLI and the phone apply identical semantics.
+- `orgsync-replica` holds what the CLI and the phone share: the JSON state (`cursor`, documents, nodes with their server versions, pending mutations, path aliases), the HTTP client, and the exchange in small steps (`next_batch`, `acknowledge`, `absorb`) so a caller can release its lock during network calls.
+- Local edits (`edit_node`, `create_node`, `move_node`, `delete_node`, `create_document`) update the state at once and queue mutations:
+  - repeated edits to one node coalesce into a single pending upsert;
+  - when an upsert is applied, later pending upserts of that node move their `base_version` forward, so an edit made while a push is in flight does not merge against itself;
+  - pulled or merged records never overwrite a node that still has a pending mutation; the server reconciles on the next push and returns the merged record;
+  - deleting a node drops its subtree and any pending upserts in it; nodes never pushed need no delete.
+
+### `crates/mobile`
+
+`Replica` object exported with uniffi proc-macros: `open(data_dir)`, `configure`, `sign_out`, `sync`, `documents`, `outline`, `node`, `tasks`, `agenda`, `org_source`, `toggle_done`, `update_node` (full form diffed into actions; changing a date keeps its time, repeater and warning), `create_node`, `move_node` (up, down, demote, promote), `delete_node`, `create_document`. State and settings live in the app's private files directory. Sync holds the state lock only between network calls, so the UI keeps editing while it runs.
+
+### App
+
+| Screen | Content |
+|---|---|
+| Setup | Server URL and device token; connects with a first sync |
+| Agenda | Week view, Monday first, done toggle |
+| Tasks | All TODO headings, search over title, notes and tags, done filter |
+| Documents | List with done/total, new document |
+| Outline | Collapsible tree, notes preview, add, move, promote/demote, delete, org source |
+| Editor | State, priority, title, tags, scheduled, deadline, notes |
+| Settings | Server, last sync, pending changes, notification and exact-alarm settings, sign out |
+
+- Sync: periodic WorkManager job every 15 minutes with network, plus a one-off job a few seconds after each edit; offline results retry with backoff.
+- Reminders: after every sync, alarms for today's and tomorrow's scheduled items and deadlines that have a time, at that time; a daily agenda notification at 08:00. Exact alarms when the user allows them, inexact otherwise. Rescheduled on boot.
+- Cleartext HTTP is allowed because the server is reached over Tailscale.
+
+### Build
+
+`./gradlew assembleDebug` in `apps/android` runs `cargo ndk` for `arm64-v8a` and `x86_64` (API 28) into `src/main/jniLibs`, then `uniffi-bindgen`, registered as a generated source through the AGP Variant API. Compose requires `compileSdk` 37.2. Needs JDK 21, the Android SDK (platform 37.2, build-tools, NDK), `cargo-ndk` and the Rust targets `aarch64-linux-android` and `x86_64-linux-android`. The uniffi error fields are named `reason` because `message` clashes with `Throwable.message` in Kotlin. Targeting API 37 requires `ACCESS_LOCAL_NETWORK` to reach LAN/emulator hosts; the setup screen requests it before connecting.
 

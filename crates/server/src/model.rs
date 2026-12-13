@@ -1,5 +1,5 @@
 use chrono::{NaiveDate, NaiveTime};
-use orgsync_core::{AgendaKind, NodeView, PlanningKind, TodoConfig};
+use orgsync_core::{AgendaKind, NodeView, TodoConfig};
 pub use orgsync_protocol::*;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -105,34 +105,6 @@ pub struct AgendaItem {
     pub kind: AgendaKind,
     pub path: String,
     pub node: NodeDetail,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(tag = "action", rename_all = "snake_case")]
-pub enum NodeAction {
-    SetTodo {
-        keyword: Option<String>,
-    },
-    SetPriority {
-        priority: Option<char>,
-    },
-    SetTitle {
-        title: String,
-    },
-    SetTags {
-        tags: Vec<String>,
-    },
-    SetPlanning {
-        kind: PlanningKind,
-        timestamp: Option<String>,
-    },
-    SetProperty {
-        key: String,
-        value: Option<String>,
-    },
-    SetBody {
-        body: String,
-    },
 }
 
 #[derive(Debug, Deserialize, ToSchema)]

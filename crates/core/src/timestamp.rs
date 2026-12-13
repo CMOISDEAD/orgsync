@@ -94,7 +94,7 @@ pub enum RepeatKind {
 }
 
 impl RepeatKind {
-    fn symbol(self) -> &'static str {
+    pub fn symbol(self) -> &'static str {
         match self {
             Self::Cumulate => "+",
             Self::CatchUp => "++",

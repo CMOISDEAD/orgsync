@@ -1,3 +1,9 @@
+mod ops;
+
+pub use ops::{
+    NodeAction, OpError, apply_action, child_level, last_child_position, new_node, plan_move,
+    subtree_ids,
+};
 use orgsync_core::{Document, Node, TodoConfig, TreeItem, tree_order};
 use serde::{Deserialize, Serialize};
 

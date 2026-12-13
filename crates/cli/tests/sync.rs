@@ -3,8 +3,8 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::mpsc;
 
-use orgsync_cli::client::Client;
 use orgsync_cli::engine::{Report, sync};
+use orgsync_replica::Client;
 use orgsync_server::{Store, router};
 use tempfile::TempDir;
 

@@ -1,20 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use orgsync_core::{Document, position_between};
-use orgsync_protocol::{
-    Mutation, MutationEnvelope, MutationResult, NodeUpsert, Record, render_document,
-};
-use uuid::Uuid;
+use orgsync_protocol::{Mutation, NodeUpsert, render_document};
+use orgsync_replica::{Client, DocumentState, NodeState, State, StateLock, envelope, new_id};
 
-use crate::client::{Client, ClientError};
-use crate::state::{DocumentState, NodeState, State, StateLock};
 use crate::workspace::{self, LocalFile};
-
-const PUSH_BATCH: usize = 200;
-const PATH_TAKEN: &str = "path_taken:";
-const UNKNOWN_DOCUMENT: &str = "unknown_document";
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -44,18 +36,13 @@ pub fn sync(root: &Path, state_path: &Path, client: &Client) -> Result<Report> {
     let scan = enqueue_local_changes(&mut state, &files);
     state.save(state_path)?;
 
-    let mut dirty = BTreeSet::new();
-    let exchanged = push_pending(&mut state, state_path, client, &mut dirty, &mut report)
-        .and_then(|()| pull(&mut state, client, &mut dirty, &mut report));
-    if let Err(error) = exchanged {
-        match error.downcast_ref::<ClientError>() {
-            Some(ClientError::Offline(message)) => report.offline = Some(message.clone()),
-            _ => {
-                state.save(state_path)?;
-                return Err(error);
-            }
-        }
-    }
+    let exchange = orgsync_replica::exchange(&mut state, state_path, client)?;
+    report.pushed = exchange.pushed;
+    report.pulled = exchange.pulled;
+    report.conflicts = exchange.conflicts;
+    report.offline = exchange.offline;
+    report.warnings.extend(exchange.warnings);
+    let dirty = exchange.dirty;
 
     render_dirty(root, &state, &dirty, &scan, &mut report)?;
     report.pending = state.pending.len();
@@ -270,152 +257,6 @@ fn assign_positions(
     positions
 }
 
-fn push_pending(
-    state: &mut State,
-    state_path: &Path,
-    client: &Client,
-    dirty: &mut BTreeSet<String>,
-    report: &mut Report,
-) -> Result<()> {
-    while !state.pending.is_empty() {
-        let batch: Vec<MutationEnvelope> = state.pending.iter().take(PUSH_BATCH).cloned().collect();
-        let results = client.push(&batch)?;
-        state.pending.drain(..batch.len());
-        report.pushed += batch.len();
-        for (sent, result) in batch.into_iter().zip(results) {
-            apply_result(state, sent.mutation, result, dirty, report);
-        }
-        state.save(state_path)?;
-    }
-    Ok(())
-}
-
-fn apply_result(
-    state: &mut State,
-    mutation: Mutation,
-    result: MutationResult,
-    dirty: &mut BTreeSet<String>,
-    report: &mut Report,
-) {
-    match result {
-        MutationResult::Applied { version, .. } => match mutation {
-            Mutation::UpsertDocument { document_id, .. } => {
-                if let Some(document) = state.documents.get_mut(&document_id) {
-                    document.version = Some(version);
-                }
-            }
-            Mutation::UpsertNode(upsert) => {
-                if let Some(node) = state.nodes.get_mut(&upsert.node_id) {
-                    node.version = Some(version);
-                }
-            }
-            Mutation::DeleteDocument { .. } | Mutation::DeleteNode { .. } => {}
-        },
-        MutationResult::Merged { record } => apply_record(state, record, dirty),
-        MutationResult::Conflict { record, .. } => {
-            report.conflicts += 1;
-            apply_record(state, record, dirty);
-        }
-        MutationResult::Ignored => {}
-        MutationResult::Rejected { reason } => match mutation {
-            Mutation::UpsertDocument { document_id, .. } if reason.starts_with(PATH_TAKEN) => {
-                adopt_document(state, &document_id, &reason[PATH_TAKEN.len()..], dirty);
-            }
-            Mutation::UpsertNode(mut upsert)
-                if reason == UNKNOWN_DOCUMENT
-                    && state.aliases.contains_key(&upsert.document_id) =>
-            {
-                upsert.document_id = state.aliases[&upsert.document_id].clone();
-                state.pending.push(envelope(Mutation::UpsertNode(upsert)));
-            }
-            other => report
-                .warnings
-                .push(format!("server rejected {}: {reason}", describe(&other))),
-        },
-    }
-}
-
-fn adopt_document(state: &mut State, local_id: &str, owner_id: &str, dirty: &mut BTreeSet<String>) {
-    state
-        .aliases
-        .insert(local_id.to_string(), owner_id.to_string());
-    if let Some(document) = state.documents.remove(local_id) {
-        state
-            .documents
-            .entry(owner_id.to_string())
-            .or_insert(document);
-    }
-    for node in state.nodes.values_mut() {
-        if node.document_id == local_id {
-            node.document_id = owner_id.to_string();
-        }
-    }
-    for pending in &mut state.pending {
-        if let Mutation::UpsertNode(upsert) = &mut pending.mutation
-            && upsert.document_id == local_id
-        {
-            upsert.document_id = owner_id.to_string();
-        }
-    }
-    dirty.insert(owner_id.to_string());
-}
-
-fn pull(
-    state: &mut State,
-    client: &Client,
-    dirty: &mut BTreeSet<String>,
-    report: &mut Report,
-) -> Result<()> {
-    if !state.pending.is_empty() {
-        bail!("cannot pull with {} unsent changes", state.pending.len());
-    }
-    loop {
-        let page = client.pull(state.cursor)?;
-        report.pulled += page.documents.len() + page.nodes.len();
-        for document in page.documents {
-            apply_record(state, Record::Document(document), dirty);
-        }
-        for node in page.nodes {
-            apply_record(state, Record::Node(node), dirty);
-        }
-        state.cursor = page.next_since;
-        if !page.has_more {
-            return Ok(());
-        }
-    }
-}
-
-fn apply_record(state: &mut State, record: Record, dirty: &mut BTreeSet<String>) {
-    match record {
-        Record::Document(document) => {
-            dirty.insert(document.id.clone());
-            if document.deleted {
-                state.documents.remove(&document.id);
-            } else {
-                state.documents.insert(
-                    document.id,
-                    DocumentState {
-                        path: document.path,
-                        preamble: document.preamble,
-                        version: Some(document.version),
-                    },
-                );
-            }
-        }
-        Record::Node(node) => {
-            if let Some(known) = state.nodes.get(&node.id) {
-                dirty.insert(known.document_id.clone());
-            }
-            dirty.insert(node.document_id.clone());
-            if node.deleted {
-                state.nodes.remove(&node.id);
-            } else {
-                state.nodes.insert(node.id.clone(), NodeState::from(node));
-            }
-        }
-    }
-}
-
 fn render_dirty(
     root: &Path,
     state: &State,
@@ -487,26 +328,4 @@ fn remove_if_unchanged(root: &Path, path: &str, scan: &Scan, report: &mut Report
     workspace::remove(root, path)?;
     report.removed.push(path.to_string());
     Ok(())
-}
-
-fn envelope(mutation: Mutation) -> MutationEnvelope {
-    MutationEnvelope {
-        mutation_id: new_id(),
-        mutation,
-    }
-}
-
-fn describe(mutation: &Mutation) -> String {
-    match mutation {
-        Mutation::UpsertDocument { path, .. } => format!("document {path}"),
-        Mutation::DeleteDocument { document_id, .. } => {
-            format!("deletion of document {document_id}")
-        }
-        Mutation::UpsertNode(upsert) => format!("node {}", upsert.node_id),
-        Mutation::DeleteNode { node_id, .. } => format!("deletion of node {node_id}"),
-    }
-}
-
-fn new_id() -> String {
-    Uuid::now_v7().to_string()
 }

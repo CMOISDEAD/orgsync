@@ -8,6 +8,7 @@ sqlx = ["dep:sqlx"]
 openapi = ["dep:utoipa", "orgsync-core/openapi"]
 
 [dependencies]
+chrono.workspace = true
 orgsync-core.workspace = true
 serde.workspace = true
 sqlx = { workspace = true, optional = true }

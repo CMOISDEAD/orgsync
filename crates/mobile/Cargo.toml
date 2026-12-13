@@ -1,0 +1,32 @@
+[package]
+name = "orgsync-mobile"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+orgsync-core.workspace = true
+orgsync-protocol.workspace = true
+orgsync-replica.workspace = true
+anyhow.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror = "2"
+uniffi = "0.33"
+
+[dev-dependencies]
+axum.workspace = true
+orgsync-server.workspace = true
+tempfile = "3"
+tokio.workspace = true

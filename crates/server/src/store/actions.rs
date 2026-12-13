@@ -1,15 +1,16 @@
 use chrono::NaiveDateTime;
-use orgsync_core::{Node, Timestamp, position_between};
+use orgsync_core::position_between;
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use super::Store;
-use super::records::{last_child_position, load_document, load_node, subtree_ids};
+use super::records::{live_nodes, load_document, load_node};
 use super::sync::apply;
 use crate::error::{AppError, AppResult};
 use crate::model::{
     CreateDocument, CreateNode, Device, DocumentRecord, MoveNode, Mutation, MutationResult,
-    NodeAction, NodeDetail, NodeRecord, NodeUpsert,
+    NodeAction, NodeDetail, NodeRecord, NodeUpsert, OpError, apply_action, child_level,
+    last_child_position, new_node, plan_move,
 };
 
 impl Store {
@@ -25,26 +26,7 @@ impl Store {
         let (current, document) = live_node(&mut tx, node_id).await?;
         let config = document.todo_config();
         let mut node = current.node();
-        match action {
-            NodeAction::SetTodo { keyword } => node.set_todo(&config, keyword.as_deref(), now),
-            NodeAction::SetPriority { priority } => node.set_priority(&config, priority),
-            NodeAction::SetTitle { title } => node.set_title(&config, &title),
-            NodeAction::SetTags { tags } => node.set_tags(&config, &tags),
-            NodeAction::SetPlanning { kind, timestamp } => {
-                let timestamp = match timestamp {
-                    Some(text) => Some(Timestamp::parse(&text).ok_or_else(|| {
-                        AppError::BadRequest(format!("invalid timestamp: {text}"))
-                    })?),
-                    None => None,
-                };
-                node.set_planning(kind, timestamp.as_ref());
-            }
-            NodeAction::SetProperty { key, .. } if key.eq_ignore_ascii_case("ID") => {
-                return Err(AppError::BadRequest("ID is managed by the server".into()));
-            }
-            NodeAction::SetProperty { key, value } => node.set_property(&key, value.as_deref()),
-            NodeAction::SetBody { body } => node.set_body(&body),
-        }
+        apply_action(&mut node, &config, action, now).map_err(bad_request)?;
         let upsert = NodeUpsert {
             node_id: current.id.clone(),
             base_version: Some(current.version),
@@ -66,29 +48,18 @@ impl Store {
             .await?
             .filter(|document| !document.deleted)
             .ok_or(AppError::NotFound)?;
-        let level = match &request.parent_id {
-            Some(parent_id) => {
-                let (parent, _) = live_node(&mut tx, parent_id).await?;
-                if parent.document_id != document.id {
-                    return Err(AppError::BadRequest(
-                        "parent belongs to another document".into(),
-                    ));
-                }
-                parent.level + 1
-            }
-            None => 1,
-        };
-        let last = last_child_position(&mut tx, &document.id, request.parent_id.as_deref()).await?;
+        let nodes = live_nodes(&mut tx, &document.id).await?;
+        let parent_id = request.parent_id.as_deref();
+        let level = child_level(&nodes, &document.id, parent_id).map_err(bad_request)?;
+        let last = last_child_position(&nodes, parent_id);
         let id = Uuid::now_v7().to_string();
-        let config = document.todo_config();
-        let mut node = Node::new(
-            usize::try_from(level).unwrap_or(1),
-            format!("{}\n", request.title.trim()),
+        let node = new_node(
+            &document.todo_config(),
+            &id,
+            level,
+            &request.title,
+            request.keyword.as_deref(),
         );
-        if let Some(keyword) = &request.keyword {
-            node.set_keyword(&config, Some(keyword));
-        }
-        node.set_property("ID", Some(&id));
         let upsert = NodeUpsert {
             node_id: id,
             base_version: None,
@@ -112,79 +83,16 @@ impl Store {
         let _guard = self.write_lock.lock().await;
         let mut tx = self.pool.begin().await?;
         let (current, document) = live_node(&mut tx, node_id).await?;
-        let subtree = subtree_ids(&mut tx, node_id).await?;
-        let level = match &request.parent_id {
-            Some(parent_id) if subtree.contains(parent_id) => {
-                return Err(AppError::BadRequest(
-                    "cannot move a node into itself".into(),
-                ));
-            }
-            Some(parent_id) => {
-                let (parent, _) = live_node(&mut tx, parent_id).await?;
-                if parent.document_id != current.document_id {
-                    return Err(AppError::BadRequest(
-                        "parent belongs to another document".into(),
-                    ));
-                }
-                parent.level + 1
-            }
-            None => 1,
-        };
-
-        let siblings: Vec<(String, String)> = sqlx::query_as(
-            "SELECT id, position FROM nodes
-             WHERE document_id = ? AND parent_id IS ? AND deleted = 0 AND id != ?
-             ORDER BY position, id",
+        let nodes = live_nodes(&mut tx, &current.document_id).await?;
+        let upserts = plan_move(
+            &nodes,
+            node_id,
+            request.parent_id.as_deref(),
+            request.after_id.as_deref(),
         )
-        .bind(&current.document_id)
-        .bind(&request.parent_id)
-        .bind(node_id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let (before, after) = match &request.after_id {
-            None => (None, siblings.first()),
-            Some(after_id) => {
-                let index = siblings
-                    .iter()
-                    .position(|(id, _)| id == after_id)
-                    .ok_or_else(|| AppError::BadRequest("after_id is not a sibling".into()))?;
-                (siblings.get(index), siblings.get(index + 1))
-            }
-        };
-        let position = position_between(
-            before.map(|(_, position)| position.as_str()),
-            after.map(|(_, position)| position.as_str()),
-        );
-
-        let delta = level - current.level;
-        let moved = NodeUpsert {
-            node_id: current.id.clone(),
-            base_version: Some(current.version),
-            document_id: current.document_id.clone(),
-            parent_id: request.parent_id,
-            position,
-            level,
-            raw: current.raw,
-        };
-        expect_applied(apply(&mut tx, Some(&device.id), Mutation::UpsertNode(moved)).await?)?;
-        if delta != 0 {
-            for descendant_id in subtree.iter().filter(|id| *id != node_id) {
-                let Some(descendant) = load_node(&mut tx, descendant_id).await? else {
-                    continue;
-                };
-                let shifted = NodeUpsert {
-                    node_id: descendant.id,
-                    base_version: Some(descendant.version),
-                    document_id: descendant.document_id,
-                    parent_id: descendant.parent_id,
-                    position: descendant.position,
-                    level: descendant.level + delta,
-                    raw: descendant.raw,
-                };
-                expect_applied(
-                    apply(&mut tx, Some(&device.id), Mutation::UpsertNode(shifted)).await?,
-                )?;
-            }
+        .map_err(bad_request)?;
+        for upsert in upserts {
+            expect_applied(apply(&mut tx, Some(&device.id), Mutation::UpsertNode(upsert)).await?)?;
         }
         let record = load_node(&mut tx, node_id)
             .await?
@@ -254,6 +162,10 @@ async fn commit_node(
     expect_applied(apply(conn, Some(&device.id), Mutation::UpsertNode(upsert)).await?)?;
     let record = load_node(conn, &node_id).await?.ok_or(AppError::NotFound)?;
     Ok(NodeDetail::new(record, &document.todo_config()))
+}
+
+fn bad_request(error: OpError) -> AppError {
+    AppError::BadRequest(error.0)
 }
 
 fn expect_applied(result: MutationResult) -> AppResult<()> {

@@ -1,0 +1,20 @@
+[package]
+name = "orgsync-replica"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+orgsync-core.workspace = true
+orgsync-protocol.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3", features = ["json"] }
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+orgsync-server.workspace = true
+tempfile = "3"
+tokio.workspace = true

@@ -87,3 +87,11 @@ fn headline_level(line: &str) -> Option<usize> {
     let stars = line.bytes().take_while(|byte| *byte == b'*').count();
     (stars > 0 && line.as_bytes().get(stars) == Some(&b' ')).then_some(stars)
 }
+
+pub fn preamble_title(preamble: &str) -> Option<String> {
+    preamble.lines().find_map(|line| {
+        let (key, value) = line.trim_start().split_once(':')?;
+        key.eq_ignore_ascii_case("#+TITLE")
+            .then(|| value.trim().to_string())
+    })
+}

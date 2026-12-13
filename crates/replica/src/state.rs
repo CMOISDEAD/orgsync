@@ -33,6 +33,20 @@ pub struct NodeState {
 }
 
 impl NodeState {
+    pub fn record(&self, id: &str) -> NodeRecord {
+        NodeRecord {
+            id: id.to_string(),
+            document_id: self.document_id.clone(),
+            parent_id: self.parent_id.clone(),
+            position: self.position.clone(),
+            level: self.level,
+            raw: self.raw.clone(),
+            version: self.version.unwrap_or_default(),
+            seq: 0,
+            deleted: false,
+        }
+    }
+
     pub fn same_content(&self, other: &Self) -> bool {
         self.document_id == other.document_id
             && self.parent_id == other.parent_id
@@ -80,17 +94,7 @@ impl State {
         self.nodes
             .iter()
             .filter(|(_, node)| node.document_id == document_id)
-            .map(|(id, node)| NodeRecord {
-                id: id.clone(),
-                document_id: node.document_id.clone(),
-                parent_id: node.parent_id.clone(),
-                position: node.position.clone(),
-                level: node.level,
-                raw: node.raw.clone(),
-                version: node.version.unwrap_or_default(),
-                seq: 0,
-                deleted: false,
-            })
+            .map(|(id, node)| node.record(id))
             .collect()
     }
 }

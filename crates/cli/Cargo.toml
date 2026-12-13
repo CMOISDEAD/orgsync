@@ -10,15 +10,13 @@ path = "src/main.rs"
 [dependencies]
 orgsync-core.workspace = true
 orgsync-protocol.workspace = true
+orgsync-replica.workspace = true
 anyhow.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 clap.workspace = true
 dirs = "6"
 serde.workspace = true
-serde_json.workspace = true
 toml = "0.9"
-ureq = { version = "3", features = ["json"] }
-uuid.workspace = true
 
 [dev-dependencies]
 axum.workspace = true

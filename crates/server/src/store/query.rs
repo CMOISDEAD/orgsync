@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use chrono::{NaiveDate, TimeDelta};
-use orgsync_core::TodoConfig;
+use orgsync_core::{TodoConfig, preamble_title};
 use orgsync_protocol::{in_tree_order, render_document};
 use sqlx::{QueryBuilder, Sqlite};
 
@@ -36,7 +36,7 @@ impl Store {
             .into_iter()
             .map(
                 |(id, path, preamble, version, open, done)| DocumentSummary {
-                    title: title_of(&preamble),
+                    title: preamble_title(&preamble),
                     todo: TodoConfig::from_text(&preamble).into(),
                     id,
                     path,
@@ -268,12 +268,4 @@ impl Store {
             .map(|(id, document)| (id, document.todo_config()))
             .collect())
     }
-}
-
-fn title_of(preamble: &str) -> Option<String> {
-    preamble.lines().find_map(|line| {
-        let (key, value) = line.trim_start().split_once(':')?;
-        key.eq_ignore_ascii_case("#+TITLE")
-            .then(|| value.trim().to_string())
-    })
 }
