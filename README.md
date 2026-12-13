@@ -53,6 +53,20 @@ Needs JDK 21 and the Android SDK with `platforms;android-37.2`, `build-tools;37.
 
 Each device gets its own token (`device add <name>`, `device list`, `device revoke <id>`). For other devices, bind the server to the Tailscale address.
 
+## Service
+
+`deploy/orgsync-server.service` runs the server as a systemd user unit with the database and web build under `~/.local/share/orgsync`, listening on `0.0.0.0:7878`.
+
+```sh
+cargo install --path crates/server
+(cd apps/web && pnpm build) && cp -r apps/web/dist ~/.local/share/orgsync/web
+cp deploy/orgsync-server.service ~/.config/systemd/user/
+systemctl --user enable --now orgsync-server
+journalctl --user -u orgsync-server -f
+```
+
+Run `loginctl enable-linger $USER` to keep it running without an open session. Restrict `ORGSYNC_BIND` to the Tailscale address once Tailscale is set up.
+
 ## Development
 
 ```sh
