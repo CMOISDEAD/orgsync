@@ -1,0 +1,15 @@
+#+TITLE: Notes
+
+Loose text before the first heading.
+
+* Git
+  #+BEGIN_SRC bash
+  git rebase -i HEAD~3
+  ,* escaped star inside a block
+  #+END_SRC
+* CSS global classes
+** Layout
+   - =.container= :: max width wrapper
+   - =.stack= :: vertical rhythm
+*bold at line start is not a heading*
+* 

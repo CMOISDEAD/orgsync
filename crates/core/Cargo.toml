@@ -1,0 +1,11 @@
+[package]
+name = "orgsync-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+chrono.workspace = true
+diffy.workspace = true
+regex.workspace = true
+serde.workspace = true
+uuid.workspace = true

@@ -1,0 +1,88 @@
+use chrono::{NaiveDate, NaiveTime};
+use serde::{Deserialize, Serialize};
+
+use crate::node::NodeView;
+
+pub const DEFAULT_DEADLINE_WARNING_DAYS: i64 = 14;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AgendaKind {
+    DeadlineOverdue { days: i64 },
+    Deadline,
+    DeadlineUpcoming { days: i64 },
+    ScheduledPast { days: i64 },
+    Scheduled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgendaEntry {
+    pub index: usize,
+    pub date: NaiveDate,
+    pub time: Option<NaiveTime>,
+    pub kind: AgendaKind,
+}
+
+pub fn agenda(
+    views: &[NodeView],
+    from: NaiveDate,
+    to: NaiveDate,
+    today: NaiveDate,
+) -> Vec<AgendaEntry> {
+    let mut entries = Vec::new();
+    let today_in_range = (from..=to).contains(&today);
+    for (index, view) in views.iter().enumerate() {
+        let mut push = |date, time, kind| {
+            entries.push(AgendaEntry {
+                index,
+                date,
+                time,
+                kind,
+            })
+        };
+        let pending = !view.is_done && today_in_range;
+
+        if let Some(scheduled) = &view.planning.scheduled {
+            for date in scheduled.occurrences(from, to) {
+                push(date, scheduled.time, AgendaKind::Scheduled);
+            }
+            if pending && scheduled.date < today {
+                let days = (today - scheduled.date).num_days();
+                push(today, scheduled.time, AgendaKind::ScheduledPast { days });
+            }
+        }
+
+        if let Some(deadline) = &view.planning.deadline {
+            for date in deadline.occurrences(from, to) {
+                push(date, deadline.time, AgendaKind::Deadline);
+            }
+            if pending {
+                let days = (deadline.date - today).num_days();
+                let warning = deadline
+                    .warning
+                    .map_or(DEFAULT_DEADLINE_WARNING_DAYS, |interval| {
+                        interval.approx_days()
+                    });
+                if days < 0 {
+                    push(
+                        today,
+                        deadline.time,
+                        AgendaKind::DeadlineOverdue { days: -days },
+                    );
+                } else if days > 0 && days <= warning {
+                    push(today, deadline.time, AgendaKind::DeadlineUpcoming { days });
+                }
+            }
+        }
+    }
+    entries.sort_by_key(|entry| {
+        (
+            entry.date,
+            entry.time.is_none(),
+            entry.time,
+            entry.kind,
+            entry.index,
+        )
+    });
+    entries
+}
