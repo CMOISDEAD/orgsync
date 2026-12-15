@@ -326,17 +326,17 @@ Charts follow one series per chart in a single hue, status colors only with icon
 
 ### `crates/mobile`
 
-`Replica` object exported with uniffi proc-macros: `open(data_dir)`, `configure`, `sign_out`, `sync`, `documents`, `outline`, `node`, `tasks`, `agenda`, `org_source`, `toggle_done`, `update_node` (full form diffed into actions; changing a date keeps its time, repeater and warning), `create_node`, `move_node` (up, down, demote, promote), `delete_node`, `create_document`. State and settings live in the app's private files directory. Sync holds the state lock only between network calls, so the UI keeps editing while it runs.
+`Replica` object exported with uniffi proc-macros: `open(data_dir)`, `configure`, `sign_out`, `sync`, `documents`, `outline`, `node`, `tasks`, `agenda`, `org_source`, `toggle_done`, `update_node` (full form diffed into actions; changing a date keeps its time, repeater and warning), `create_node`, `move_node` (up, down, demote, promote), `delete_node`, `create_document`. Every `NodeItem` carries its ancestor titles and direct subtask counts; `tasks` returns groups rooted at the highest matching task, with each descendant's depth. State and settings live in the app's private files directory. Sync holds the state lock only between network calls, so the UI keeps editing while it runs.
 
 ### App
 
 | Screen | Content |
 |---|---|
 | Setup | Server URL and device token; connects with a first sync |
-| Agenda | Week view, Monday first, done toggle |
-| Tasks | All TODO headings, search over title, notes and tags, done filter |
+| Agenda | Week view, Monday first, one card per day, document and parent breadcrumb, done toggle |
+| Tasks | TODO headings grouped in cards under their parent task, tree guides for subtasks, breadcrumb when the parent is hidden; search over title, notes, tags and ancestors, done filter |
 | Documents | List with done/total, new document |
-| Outline | Collapsible tree, notes preview, add, move, promote/demote, delete, org source |
+| Outline | Collapsible tree, one card per top-level heading with guide lines to its children, notes preview; long press opens add, move, promote/demote and delete |
 | Editor | State, priority, title, tags, scheduled, deadline, notes |
 | Settings | Server, last sync, pending changes, notification and exact-alarm settings, sign out |
 
