@@ -1,8 +1,18 @@
 package dev.orgsync.android.ui
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +21,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,12 +36,9 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +64,8 @@ import uniffi.orgsync_mobile.NodeItem
 
 private data class NewHeading(val parentId: String?, val parentTitle: String?)
 
+private data class OutlineRow(val node: NodeItem, val depth: Int)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OutlineScreen(documentId: String, onBack: () -> Unit, onOpenNode: (String) -> Unit) {
@@ -68,18 +76,25 @@ fun OutlineScreen(documentId: String, onBack: () -> Unit, onOpenNode: (String) -
     var showSource by rememberSaveable { mutableStateOf(false) }
     val edit = rememberEditor()
 
+    var acting by remember { mutableStateOf<NodeItem?>(null) }
+    val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
+
     val visible = remember(nodes, collapsed) {
         val hidden = mutableSetOf<String>()
-        nodes.orEmpty().filter { node ->
+        val depths = mutableMapOf<String, Int>()
+        nodes.orEmpty().mapNotNull { node ->
             val parent = node.parentId
+            val depth = parent?.let { depths[it]?.plus(1) } ?: 0
+            depths[node.id] = depth
             if (parent != null && (parent in hidden || parent in collapsed)) {
                 hidden += node.id
-                false
+                null
             } else {
-                true
+                OutlineRow(node, depth)
             }
         }
     }
+    val guides = remember(visible) { treeGuides(visible.map { it.depth }) }
 
     Scaffold(
         topBar = {
@@ -101,37 +116,54 @@ fun OutlineScreen(documentId: String, onBack: () -> Unit, onOpenNode: (String) -
             FloatingActionButton(onClick = { adding = NewHeading(null, null) }) { Icon(Icons.Outlined.Add, "New heading") }
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(bottom = 96.dp)) {
             if (nodes?.isEmpty() == true) item { EmptyState("No headings yet") }
-            items(visible, key = { it.id }) { node ->
+            itemsIndexed(visible, key = { _, row -> row.node.id }) { index, row ->
+                val node = row.node
+                val last = index == visible.lastIndex || visible[index + 1].depth == 0
                 NodeRow(
                     item = node,
-                    indent = ((node.level.toInt() - 1) * 16).dp,
+                    depth = row.depth,
+                    continues = guides[index],
                     showBody = true,
                     onToggle = { edit { replica -> replica.toggleDone(node.id) } },
                     onClick = { onOpenNode(node.id) },
+                    onLongClick = { acting = node },
+                    modifier = Modifier.groupCard(first = row.depth == 0, last = last, color = cardColor),
+                    leadingWidth = 28.dp,
                     leading = {
-                        Box(Modifier.size(width = 24.dp, height = 40.dp), contentAlignment = Alignment.Center) {
-                            if (node.hasChildren) {
-                                IconButton(onClick = { collapsed = if (node.id in collapsed) collapsed - node.id else collapsed + node.id }) {
-                                    Icon(if (node.id in collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore, "Toggle children")
-                                }
+                        if (node.hasChildren) {
+                            IconButton(
+                                onClick = { collapsed = if (node.id in collapsed) collapsed - node.id else collapsed + node.id },
+                                modifier = Modifier.size(width = 28.dp, height = 40.dp),
+                            ) {
+                                Icon(
+                                    if (node.id in collapsed) Icons.Outlined.ChevronRight else Icons.Outlined.ExpandMore,
+                                    if (node.id in collapsed) "Expand" else "Collapse",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                         }
                     },
                     trailing = {
-                        NodeMenu(
-                            onAddChild = { adding = NewHeading(node.id, node.title) },
-                            onMove = { direction -> edit { replica -> replica.moveNode(node.id, direction) } },
-                            onDelete = { edit { replica -> replica.deleteNode(node.id) } },
-                        )
+                        IconButton(onClick = { acting = node }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Outlined.MoreVert, "Heading actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     },
                 )
-                HorizontalDivider(Modifier.padding(start = 56.dp + ((node.level.toInt() - 1) * 16).dp))
             }
         }
     }
 
+    acting?.let { node ->
+        NodeActionsSheet(
+            node = node,
+            onDismiss = { acting = null },
+            onAddChild = { acting = null; adding = NewHeading(node.id, node.title) },
+            onMove = { direction -> edit { replica -> replica.moveNode(node.id, direction) } },
+            onDelete = { acting = null; edit { replica -> replica.deleteNode(node.id) } },
+        )
+    }
     adding?.let { target ->
         NewHeadingDialog(
             target = target,
@@ -147,31 +179,74 @@ fun OutlineScreen(documentId: String, onBack: () -> Unit, onOpenNode: (String) -
     if (showSource) SourceDialog(documentId, onDismiss = { showSource = false })
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NodeMenu(onAddChild: () -> Unit, onMove: (MoveDirection) -> Unit, onDelete: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
+private fun NodeActionsSheet(
+    node: NodeItem,
+    onDismiss: () -> Unit,
+    onAddChild: () -> Unit,
+    onMove: (MoveDirection) -> Unit,
+    onDelete: () -> Unit,
+) {
     var confirm by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, "Heading actions") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Add sub-heading") }, leadingIcon = { Icon(Icons.Outlined.Add, null) }, onClick = { open = false; onAddChild() })
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("Move up") }, leadingIcon = { Icon(Icons.Outlined.ArrowUpward, null) }, onClick = { open = false; onMove(MoveDirection.UP) })
-            DropdownMenuItem(text = { Text("Move down") }, leadingIcon = { Icon(Icons.Outlined.ArrowDownward, null) }, onClick = { open = false; onMove(MoveDirection.DOWN) })
-            DropdownMenuItem(text = { Text("Demote") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.FormatIndentIncrease, null) }, onClick = { open = false; onMove(MoveDirection.DEMOTE) })
-            DropdownMenuItem(text = { Text("Promote") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.FormatIndentDecrease, null) }, onClick = { open = false; onMove(MoveDirection.PROMOTE) })
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text("Delete") }, leadingIcon = { Icon(Icons.Outlined.Delete, null) }, onClick = { open = false; confirm = true })
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Text(
+                node.title.ifBlank { "Untitled" },
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                maxLines = 2,
+            )
+            if (node.ancestors.isNotEmpty()) {
+                Text(
+                    node.ancestors.joinToString("  ›  "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            SheetAction(Icons.Outlined.Add, "Add sub-heading", onAddChild)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MoveButton(Icons.Outlined.ArrowUpward, "Up", Modifier.weight(1f)) { onMove(MoveDirection.UP) }
+                MoveButton(Icons.Outlined.ArrowDownward, "Down", Modifier.weight(1f)) { onMove(MoveDirection.DOWN) }
+                MoveButton(Icons.AutoMirrored.Outlined.FormatIndentDecrease, "Out", Modifier.weight(1f)) { onMove(MoveDirection.PROMOTE) }
+                MoveButton(Icons.AutoMirrored.Outlined.FormatIndentIncrease, "In", Modifier.weight(1f)) { onMove(MoveDirection.DEMOTE) }
+            }
+            SheetAction(Icons.Outlined.Delete, "Delete", { confirm = true }, MaterialTheme.colorScheme.error)
         }
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Delete heading?") },
-            text = { Text("The heading and all its sub-headings will be deleted.") },
+            text = { Text("“${node.title}” and all its sub-headings will be deleted.") },
             confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun SheetAction(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = Color.Unspecified) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        leadingContent = { Icon(icon, null, tint = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurfaceVariant else tint) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    ) { Text(label, color = if (tint == Color.Unspecified) MaterialTheme.colorScheme.onSurface else tint) }
+}
+
+@Composable
+private fun MoveButton(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    FilledTonalButton(onClick = onClick, modifier = modifier, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(icon, null, Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 

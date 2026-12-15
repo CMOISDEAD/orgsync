@@ -1,4 +1,4 @@
-use orgsync_core::{AgendaKind, NodeView, Timestamp, TodoConfig};
+use orgsync_core::{AgendaKind, Timestamp, TodoConfig};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Settings {
@@ -78,33 +78,22 @@ pub struct NodeItem {
     pub closed: Option<Stamp>,
     pub body: String,
     pub has_children: bool,
+    pub ancestors: Vec<String>,
+    pub subtasks: u32,
+    pub subtasks_done: u32,
 }
 
-impl NodeItem {
-    pub fn new(
-        id: &str,
-        document_id: &str,
-        parent_id: Option<&str>,
-        view: NodeView,
-        has_children: bool,
-    ) -> Self {
-        Self {
-            id: id.to_string(),
-            document_id: document_id.to_string(),
-            parent_id: parent_id.map(str::to_string),
-            level: u32::try_from(view.level).unwrap_or(1),
-            keyword: view.keyword,
-            is_done: view.is_done,
-            priority: view.priority.map(String::from),
-            title: view.title,
-            tags: view.tags,
-            scheduled: view.planning.scheduled.as_ref().map(Stamp::from),
-            deadline: view.planning.deadline.as_ref().map(Stamp::from),
-            closed: view.planning.closed.as_ref().map(Stamp::from),
-            body: view.body,
-            has_children,
-        }
-    }
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaskEntry {
+    pub depth: u32,
+    pub node: NodeItem,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TaskGroup {
+    pub path: String,
+    pub breadcrumb: Vec<String>,
+    pub entries: Vec<TaskEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]

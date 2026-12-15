@@ -148,64 +148,90 @@ impl Replica {
     }
 
     pub fn outline(&self, document_id: String) -> Vec<NodeItem> {
-        let state = lock(&self.state);
-        let config = config_of(&state, &document_id);
-        node_items(in_tree_order(state.document_nodes(&document_id)), &config)
+        document_items(&lock(&self.state), &document_id)
     }
 
     pub fn node(&self, node_id: String) -> Option<NodeItem> {
         let state = lock(&self.state);
-        let record = state.node_record(&node_id)?;
-        let config = config_of(&state, &record.document_id);
-        let has_children = state
-            .nodes
-            .values()
-            .any(|node| node.parent_id.as_deref() == Some(node_id.as_str()));
-        Some(NodeItem::new(
-            &record.id,
-            &record.document_id,
-            record.parent_id.as_deref(),
-            record.node().view(&config),
-            has_children,
-        ))
+        let document_id = state.node_record(&node_id)?.document_id;
+        document_items(&state, &document_id)
+            .into_iter()
+            .find(|item| item.id == node_id)
     }
 
     pub fn keywords(&self, document_id: String) -> Keywords {
         Keywords::from(&config_of(&lock(&self.state), &document_id))
     }
 
-    pub fn tasks(&self, query: String, include_done: bool) -> Vec<NodeItem> {
+    pub fn tasks(&self, query: String, include_done: bool) -> Vec<TaskGroup> {
         let state = lock(&self.state);
         let needle = query.trim().to_lowercase();
-        let mut items: Vec<NodeItem> = state
-            .documents
-            .keys()
-            .flat_map(|id| {
-                let config = config_of(&state, id);
-                node_items(in_tree_order(state.document_nodes(id)), &config)
-            })
-            .filter(|item| item.keyword.is_some() && (include_done || !item.is_done))
-            .filter(|item| {
-                needle.is_empty()
-                    || item.title.to_lowercase().contains(&needle)
-                    || item.body.to_lowercase().contains(&needle)
-                    || item.tags.iter().any(|tag| tag.to_lowercase() == needle)
-            })
-            .collect();
-        items.sort_by_cached_key(|item| {
-            let first = [&item.deadline, &item.scheduled]
-                .into_iter()
+        let mut groups: Vec<TaskGroup> = Vec::new();
+        for (document_id, document) in &state.documents {
+            let items = document_items(&state, document_id);
+            let parents: HashMap<String, Option<String>> = items
+                .iter()
+                .map(|item| (item.id.clone(), item.parent_id.clone()))
+                .collect();
+            let mut placed: HashMap<String, (usize, u32)> = HashMap::new();
+            for item in items {
+                if item.keyword.is_none()
+                    || (item.is_done && !include_done)
+                    || !matches_query(&item, &needle)
+                {
+                    continue;
+                }
+                let mut anchor = None;
+                let mut current = item.parent_id.clone();
+                for _ in 0..parents.len() {
+                    let Some(parent) = current else { break };
+                    if let Some(&slot) = placed.get(&parent) {
+                        anchor = Some(slot);
+                        break;
+                    }
+                    current = parents.get(&parent).cloned().flatten();
+                }
+                match anchor {
+                    Some((group, depth)) => {
+                        placed.insert(item.id.clone(), (group, depth + 1));
+                        groups[group].entries.push(TaskEntry {
+                            depth: depth + 1,
+                            node: item,
+                        });
+                    }
+                    None => {
+                        placed.insert(item.id.clone(), (groups.len(), 0));
+                        groups.push(TaskGroup {
+                            path: document.path.clone(),
+                            breadcrumb: item.ancestors.clone(),
+                            entries: vec![TaskEntry {
+                                depth: 0,
+                                node: item,
+                            }],
+                        });
+                    }
+                }
+            }
+        }
+        groups.sort_by_cached_key(|group| {
+            let root = &group.entries[0].node;
+            let first = group
+                .entries
+                .iter()
+                .filter(|entry| root.is_done || !entry.node.is_done)
+                .flat_map(|entry| [&entry.node.deadline, &entry.node.scheduled])
                 .flatten()
                 .map(|stamp| stamp.date.clone())
                 .min()
                 .unwrap_or_else(|| "9999".into());
             (
-                item.is_done,
+                root.is_done,
                 first,
-                item.priority.clone().unwrap_or_else(|| "Z".into()),
+                root.priority.clone().unwrap_or_else(|| "Z".into()),
+                group.path.clone(),
             )
         });
-        items
+        groups
     }
 
     pub fn agenda(
@@ -220,17 +246,23 @@ impl Replica {
         }
         let state = lock(&self.state);
         let mut records: Vec<(NodeRecord, String, TodoConfig)> = Vec::new();
+        let mut items: HashMap<String, NodeItem> = HashMap::new();
         for (id, document) in &state.documents {
             let config = TodoConfig::from_text(&document.preamble);
             for record in in_tree_order(state.document_nodes(id)) {
                 records.push((record, document.path.clone(), config.clone()));
             }
+            items.extend(
+                document_items(&state, id)
+                    .into_iter()
+                    .map(|item| (item.id.clone(), item)),
+            );
         }
         let views: Vec<_> = records
             .iter()
             .map(|(record, _, config)| record.node().view(config))
             .collect();
-        let mut items: Vec<AgendaItem> = agenda(&views, from, to, today)
+        let mut entries: Vec<AgendaItem> = agenda(&views, from, to, today)
             .into_iter()
             .map(|entry| {
                 let (record, path, _) = &records[entry.index];
@@ -241,20 +273,14 @@ impl Replica {
                     kind,
                     days,
                     path: path.clone(),
-                    node: NodeItem::new(
-                        &record.id,
-                        &record.document_id,
-                        record.parent_id.as_deref(),
-                        views[entry.index].clone(),
-                        false,
-                    ),
+                    node: items[&record.id].clone(),
                 }
             })
             .collect();
-        items.sort_by(|a, b| {
+        entries.sort_by(|a, b| {
             (&a.date, a.time.is_none(), &a.time).cmp(&(&b.date, b.time.is_none(), &b.time))
         });
-        Ok(items)
+        Ok(entries)
     }
 
     pub fn org_source(&self, document_id: String) -> Result<String, MobileError> {
@@ -509,23 +535,84 @@ fn config_of(state: &State, document_id: &str) -> TodoConfig {
         .unwrap_or_default()
 }
 
+fn document_items(state: &State, document_id: &str) -> Vec<NodeItem> {
+    let config = config_of(state, document_id);
+    node_items(in_tree_order(state.document_nodes(document_id)), &config)
+}
+
 fn node_items(records: Vec<NodeRecord>, config: &TodoConfig) -> Vec<NodeItem> {
-    let parents: HashSet<&str> = records
+    let views: Vec<_> = records
         .iter()
-        .filter_map(|record| record.parent_id.as_deref())
+        .map(|record| record.node().view(config))
         .collect();
+    let index: HashMap<&str, usize> = records
+        .iter()
+        .enumerate()
+        .map(|(position, record)| (record.id.as_str(), position))
+        .collect();
+    let mut parents: HashSet<&str> = HashSet::new();
+    let mut subtasks: HashMap<&str, (u32, u32)> = HashMap::new();
+    for (record, view) in records.iter().zip(&views) {
+        let Some(parent) = record.parent_id.as_deref() else {
+            continue;
+        };
+        parents.insert(parent);
+        if view.keyword.is_some() {
+            let counts = subtasks.entry(parent).or_default();
+            counts.0 += 1;
+            counts.1 += u32::from(view.is_done);
+        }
+    }
     records
         .iter()
-        .map(|record| {
-            NodeItem::new(
-                &record.id,
-                &record.document_id,
-                record.parent_id.as_deref(),
-                record.node().view(config),
-                parents.contains(record.id.as_str()),
-            )
+        .zip(&views)
+        .map(|(record, view)| {
+            let mut ancestors = Vec::new();
+            let mut current = record.parent_id.as_deref();
+            while let Some(position) = current.and_then(|id| index.get(id).copied()) {
+                if ancestors.len() >= records.len() {
+                    break;
+                }
+                ancestors.push(views[position].title.clone());
+                current = records[position].parent_id.as_deref();
+            }
+            ancestors.reverse();
+            let (total, done) = subtasks
+                .get(record.id.as_str())
+                .copied()
+                .unwrap_or_default();
+            NodeItem {
+                id: record.id.clone(),
+                document_id: record.document_id.clone(),
+                parent_id: record.parent_id.clone(),
+                level: u32::try_from(view.level).unwrap_or(1),
+                keyword: view.keyword.clone(),
+                is_done: view.is_done,
+                priority: view.priority.map(String::from),
+                title: view.title.clone(),
+                tags: view.tags.clone(),
+                scheduled: view.planning.scheduled.as_ref().map(Stamp::from),
+                deadline: view.planning.deadline.as_ref().map(Stamp::from),
+                closed: view.planning.closed.as_ref().map(Stamp::from),
+                body: view.body.clone(),
+                has_children: parents.contains(record.id.as_str()),
+                ancestors,
+                subtasks: total,
+                subtasks_done: done,
+            }
         })
         .collect()
+}
+
+fn matches_query(item: &NodeItem, needle: &str) -> bool {
+    needle.is_empty()
+        || item.title.to_lowercase().contains(needle)
+        || item.body.to_lowercase().contains(needle)
+        || item.tags.iter().any(|tag| tag.to_lowercase() == needle)
+        || item
+            .ancestors
+            .iter()
+            .any(|title| title.to_lowercase().contains(needle))
 }
 
 fn placement(

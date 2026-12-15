@@ -1,6 +1,12 @@
 package dev.orgsync.android.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +28,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,7 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,30 +112,47 @@ fun Stamp.describe(): String = buildString {
 @Composable
 fun KeywordBadge(keyword: String?, done: Boolean) {
     if (keyword == null) return
-    Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (done) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.secondaryContainer,
-    ) {
-        Text(
-            keyword,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSecondaryContainer,
-        )
+    val scheme = MaterialTheme.colorScheme
+    val (container, content) = when {
+        done -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+        keyword == "TODO" -> scheme.primaryContainer to scheme.onPrimaryContainer
+        else -> scheme.tertiaryContainer to scheme.onTertiaryContainer
     }
+    Pill(keyword, container, content)
+}
+
+@Composable
+fun PriorityBadge(priority: String?) {
+    if (priority == null) return
+    val scheme = MaterialTheme.colorScheme
+    val (container, content) = when (priority) {
+        "A" -> scheme.errorContainer to scheme.onErrorContainer
+        "B" -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        else -> scheme.surfaceContainerHighest to scheme.onSurfaceVariant
+    }
+    Pill(priority, container, content)
+}
+
+@Composable
+private fun Pill(text: String, container: Color, content: Color) {
+    Text(
+        text,
+        modifier = Modifier
+            .background(container, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.4.sp,
+        color = content,
+    )
 }
 
 @Composable
 fun TagChip(tag: String) {
     Text(
-        ":$tag:",
-        modifier = Modifier
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+        "#$tag",
         style = MaterialTheme.typography.labelSmall,
-        fontFamily = FontFamily.Monospace,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = MaterialTheme.colorScheme.primary,
     )
 }
 
@@ -140,18 +161,22 @@ fun PlanningLine(item: NodeItem, today: LocalDate = LocalDate.now()) {
     val scheduled = item.scheduled
     val deadline = item.deadline
     if (scheduled == null && deadline == null) return
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
         scheduled?.let { IconText(Icons.Outlined.CalendarToday, it.describe(), null) }
         deadline?.let {
             val days = ChronoUnit.DAYS.between(today, LocalDate.parse(it.date))
             when {
-                !item.isDone && days < 0 -> IconText(Icons.Outlined.WarningAmber, "Overdue · ${it.describe()}", StatusColors.critical)
+                !item.isDone && days < 0 -> IconText(Icons.Outlined.WarningAmber, "Overdue ${-days}d · ${it.describe()}", StatusColors.critical)
                 !item.isDone && days <= 7 -> IconText(
                     Icons.Outlined.AlarmOn,
                     (if (days == 0L) "Due today" else "Due in ${days}d") + " · ${it.describe()}",
                     StatusColors.serious,
                 )
-                else -> IconText(Icons.Outlined.Event, "Deadline · ${it.describe()}", null)
+                else -> IconText(Icons.Outlined.Event, it.describe(), null)
             }
         }
     }
@@ -164,10 +189,81 @@ private fun IconText(icon: ImageVector, text: String, tint: Color?) {
         Spacer(Modifier.width(4.dp))
         Text(
             text,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelMedium,
             color = if (tint != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+@Composable
+fun SubtaskProgress(done: UInt, total: UInt) {
+    if (total == 0u) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        LinearProgressIndicator(
+            progress = { done.toFloat() / total.toFloat() },
+            modifier = Modifier.width(40.dp).height(4.dp),
+            drawStopIndicator = {},
+            gapSize = 0.dp,
+        )
+        Text("$done/$total", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+fun treeGuides(depths: List<Int>): List<BooleanArray> {
+    val open = BooleanArray((depths.maxOrNull() ?: 0) + 1)
+    val result = MutableList(depths.size) { BooleanArray(0) }
+    for (index in depths.indices.reversed()) {
+        val depth = depths[index]
+        result[index] = BooleanArray(depth) { open[it] }
+        for (level in depth until open.size) open[level] = false
+        if (depth > 0) open[depth - 1] = true
+    }
+    return result
+}
+
+private val rowStart = 8.dp
+private val indentStep = 22.dp
+private val checkCenter = 20.dp
+private val rowTop = 4.dp
+
+private fun Modifier.guides(depth: Int, continues: BooleanArray?, leadingWidth: Dp, color: Color): Modifier =
+    if (depth == 0 || continues == null) this else drawBehind {
+        val stroke = 1.5.dp.toPx()
+        fun x(level: Int) = (rowStart + leadingWidth + indentStep * level + checkCenter).toPx()
+        val elbow = (rowTop + checkCenter).toPx()
+        for (level in 0 until depth - 1) {
+            if (continues[level]) drawLine(color, Offset(x(level), 0f), Offset(x(level), size.height), stroke)
+        }
+        val parent = x(depth - 1)
+        drawLine(color, Offset(parent, 0f), Offset(parent, if (continues[depth - 1]) size.height else elbow), stroke)
+        drawLine(color, Offset(parent, elbow), Offset(x(depth) - 13.dp.toPx(), elbow), stroke)
+    }
+
+fun Modifier.groupCard(first: Boolean, last: Boolean, color: Color): Modifier {
+    val radius = 16.dp
+    val shape = RoundedCornerShape(
+        topStart = if (first) radius else 0.dp,
+        topEnd = if (first) radius else 0.dp,
+        bottomStart = if (last) radius else 0.dp,
+        bottomEnd = if (last) radius else 0.dp,
+    )
+    return fillMaxWidth()
+        .padding(start = 12.dp, end = 12.dp, top = if (first) 6.dp else 0.dp, bottom = if (last) 6.dp else 0.dp)
+        .clip(shape)
+        .background(color)
+        .padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp)
+}
+
+@Composable
+fun GroupHeader(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier.padding(start = 16.dp, end = 16.dp, top = 6.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -176,56 +272,75 @@ fun NodeRow(
     onToggle: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    indent: Dp = 0.dp,
+    depth: Int = 0,
+    continues: BooleanArray? = null,
+    emphasized: Boolean = depth == 0,
+    context: String? = null,
     showBody: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    leadingWidth: Dp = 0.dp,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val guideColor = MaterialTheme.colorScheme.outlineVariant
     Row(
         modifier = modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(start = 8.dp + indent, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            .guides(depth, continues, leadingWidth, guideColor)
+            .padding(start = rowStart + indentStep * depth, end = 8.dp, top = rowTop, bottom = rowTop),
         verticalAlignment = Alignment.Top,
     ) {
-        leading?.invoke()
+        if (leading != null) Box(Modifier.width(leadingWidth)) { leading() }
         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
             if (item.keyword != null) {
                 Checkbox(checked = item.isDone, onCheckedChange = { onToggle() })
+            } else {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outline))
             }
         }
         Column(
             Modifier
                 .weight(1f)
-                .padding(top = 10.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(start = 4.dp, top = 9.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                KeywordBadge(item.keyword, item.isDone)
-                item.priority?.let {
-                    Text("[#$it]", style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
-                }
+            context?.let {
                 Text(
-                    item.title.ifBlank { "Untitled" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (item.level == 1u && item.keyword == null) FontWeight.SemiBold else FontWeight.Normal,
-                    textDecoration = if (item.isDone) TextDecoration.LineThrough else null,
-                    color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                    it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-                item.tags.forEach { TagChip(it) }
+            }
+            Text(
+                item.title.ifBlank { "Untitled" },
+                style = if (emphasized) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyLarge,
+                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+                textDecoration = if (item.isDone) TextDecoration.LineThrough else null,
+                color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
+            val hasMeta = item.keyword != null || item.priority != null || item.tags.isNotEmpty() || item.subtasks > 0u
+            if (hasMeta) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    KeywordBadge(item.keyword, item.isDone)
+                    PriorityBadge(item.priority)
+                    SubtaskProgress(item.subtasksDone, item.subtasks)
+                    item.tags.forEach { TagChip(it) }
+                }
             }
             PlanningLine(item)
             if (showBody && item.body.isNotBlank()) {
                 Text(
-                    item.body.trimEnd(),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, lineHeight = 16.sp),
+                    item.body.trim(),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 6,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

@@ -5,12 +5,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.DayOfWeek
@@ -46,6 +44,13 @@ fun AgendaItem.label(): String = when (kind) {
     AgendaKindItem.SCHEDULED -> "Scheduled"
 }
 
+@Composable
+private fun AgendaItem.tint() = when (kind) {
+    AgendaKindItem.DEADLINE_OVERDUE -> StatusColors.critical
+    AgendaKindItem.DEADLINE, AgendaKindItem.DEADLINE_UPCOMING -> StatusColors.serious
+    else -> MaterialTheme.colorScheme.onSurfaceVariant
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgendaScreen(onOpenNode: (String) -> Unit) {
@@ -57,6 +62,7 @@ fun AgendaScreen(onOpenNode: (String) -> Unit) {
     val items = rememberQuery(from, to) { it.agenda(from.toString(), to.toString(), today.toString()) }
     val edit = rememberEditor()
     val byDay = items.orEmpty().groupBy { it.date }
+    val cardColor = MaterialTheme.colorScheme.surfaceContainerLow
 
     Scaffold(
         topBar = {
@@ -76,7 +82,7 @@ fun AgendaScreen(onOpenNode: (String) -> Unit) {
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
             for (offset in 0L..6L) {
                 val day = from.plusDays(offset)
-                val entries = byDay[day.toString()].orEmpty()
+                val entries = byDay[day.toString()].orEmpty().groupBy { it.node.id }.values.toList()
                 item(key = "header-$day") {
                     Row(
                         Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
@@ -102,29 +108,28 @@ fun AgendaScreen(onOpenNode: (String) -> Unit) {
                         )
                     }
                 }
-                items(entries, key = { "${day}-${it.node.id}-${it.kind}" }) { entry ->
+                itemsIndexed(entries, key = { _, group -> "${day}-${group.first().node.id}" }) { index, group ->
+                    val entry = group.first()
                     NodeRow(
                         item = entry.node,
+                        emphasized = false,
+                        context = (listOf(entry.path) + entry.node.ancestors).joinToString("  ›  "),
                         onToggle = { edit { replica -> replica.toggleDone(entry.node.id) } },
                         onClick = { onOpenNode(entry.node.id) },
+                        modifier = Modifier.groupCard(first = index == 0, last = index == entries.lastIndex, color = cardColor),
                         trailing = {
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(top = 10.dp, start = 8.dp)) {
-                                Text(
-                                    listOfNotNull(entry.time, entry.label()).joinToString(" · "),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                                Text(
-                                    entry.path,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
+                                group.sortedBy { it.kind.ordinal }.forEach {
+                                    Text(
+                                        listOfNotNull(it.time, it.label()).joinToString(" · "),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = it.tint(),
+                                    )
+                                }
                             }
                         },
                     )
                 }
-                item(key = "divider-$day") { HorizontalDivider(Modifier.padding(top = 8.dp)) }
             }
         }
     }

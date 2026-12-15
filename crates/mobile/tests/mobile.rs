@@ -83,7 +83,15 @@ fn phone_edits_persist_and_sync() {
     assert_eq!(outline[0].priority.as_deref(), Some("A"));
     assert_eq!(outline[1].level, 2);
     assert!(outline[1].is_done && outline[1].closed.is_some());
+    assert_eq!(outline[1].ancestors, ["Daily standup"]);
+    assert_eq!((outline[0].subtasks, outline[0].subtasks_done), (1, 1));
     assert_eq!(reopened.documents()[0].title, "Sprint");
+
+    let groups = reopened.tasks(String::new(), true);
+    assert_eq!(groups.len(), 1);
+    let depths: Vec<u32> = groups[0].entries.iter().map(|entry| entry.depth).collect();
+    assert_eq!(depths, [0, 1]);
+    assert_eq!(reopened.tasks(String::new(), false)[0].entries.len(), 1);
 
     let agenda = reopened
         .agenda(

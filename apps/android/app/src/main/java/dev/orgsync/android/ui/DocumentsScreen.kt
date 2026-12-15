@@ -2,6 +2,11 @@ package dev.orgsync.android.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,7 +19,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -27,9 +34,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.clickable
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,17 +49,38 @@ fun DocumentsScreen(onOpen: (String) -> Unit) {
             FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Outlined.Add, "New document") }
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(top = 4.dp, bottom = 96.dp)) {
             if (documents?.isEmpty() == true) item { EmptyState("No documents yet. Sync or create one.") }
             items(documents.orEmpty(), key = { it.id }) { document ->
-                ListItem(modifier = Modifier.clickable { onOpen(document.id) },
-                    leadingContent = { Icon(Icons.Outlined.Description, null) },
-                    supportingContent = { Text(document.path, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) },
-                    trailingContent = {
-                        if (document.open + document.done > 0u) {
-                            Text("${document.done}/${document.open + document.done}", style = MaterialTheme.typography.labelMedium)
+                val total = document.open + document.done
+                Card(
+                    onClick = { onOpen(document.id) },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                ) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(16.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(document.title, style = MaterialTheme.typography.titleMedium)
+                            Text(document.path, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (total > 0u) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    LinearProgressIndicator(
+                                        progress = { document.done.toFloat() / total.toFloat() },
+                                        modifier = Modifier.weight(1f).height(4.dp),
+                                        drawStopIndicator = {},
+                                    )
+                                    Text(
+                                        "${document.open} open · ${document.done} done",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
-                    }) { Text(document.title) }
+                    }
+                }
             }
         }
     }
