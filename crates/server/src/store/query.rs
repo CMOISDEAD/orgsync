@@ -1,7 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use chrono::{NaiveDate, TimeDelta};
-use orgsync_core::{TodoConfig, preamble_title};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
+use orgsync_core::{AgendaKind, TodoConfig, preamble_title};
 use orgsync_protocol::{in_tree_order, render_document};
 use sqlx::{QueryBuilder, Sqlite};
 
@@ -9,11 +9,14 @@ use super::Store;
 use super::records::NODE_COLUMNS;
 use crate::error::{AppError, AppResult};
 use crate::model::{
-    AgendaItem, AgendaQuery, DayCount, DocumentCount, DocumentDetail, DocumentRecord,
-    DocumentSummary, KeywordCount, NodeDetail, NodeFilter, NodeRecord, Stats, TagCount,
+    ActiveClock, AgendaItem, AgendaQuery, CompletedTask, DayCount, DayMinutes, DocumentCount,
+    DocumentDetail, DocumentRecord, DocumentSummary, KeywordCount, NodeDetail, NodeFilter,
+    NodeRecord, Review, ReviewQuery, Stats, TagCount, TagMinutes, TaskMinutes, TaskRef,
 };
 
 const MAX_AGENDA_DAYS: i64 = 400;
+const MAX_REVIEW_DAYS: i64 = 31;
+const UPCOMING_DAYS: i64 = 7;
 const MAX_STATS_DAYS: i64 = 90;
 const DUE_SOON_DAYS: i64 = 7;
 const TOP_TAGS: usize = 10;
@@ -104,12 +107,16 @@ impl Store {
 
     pub async fn agenda(&self, query: AgendaQuery, today: NaiveDate) -> AppResult<Vec<AgendaItem>> {
         let today = query.today.unwrap_or(today);
-        let span = (query.to - query.from).num_days();
-        if !(0..=MAX_AGENDA_DAYS).contains(&span) {
-            return Err(AppError::BadRequest(format!(
-                "range must be between 0 and {MAX_AGENDA_DAYS} days"
-            )));
-        }
+        check_range(query.from, query.to, MAX_AGENDA_DAYS)?;
+        self.agenda_items(query.from, query.to, today).await
+    }
+
+    async fn agenda_items(
+        &self,
+        from: NaiveDate,
+        to: NaiveDate,
+        today: NaiveDate,
+    ) -> AppResult<Vec<AgendaItem>> {
         let documents = self.live_documents().await?;
         let configs: HashMap<&str, TodoConfig> = documents
             .iter()
@@ -117,7 +124,7 @@ impl Store {
             .collect();
         let records: Vec<NodeRecord> = sqlx::query_as(&format!(
             "SELECT {NODE_COLUMNS} FROM nodes
-             WHERE deleted = 0 AND (scheduled IS NOT NULL OR deadline IS NOT NULL)"
+             WHERE deleted = 0 AND (scheduled IS NOT NULL OR deadline IS NOT NULL OR instr(raw, '<') > 0)"
         ))
         .fetch_all(&self.pool)
         .await?;
@@ -129,13 +136,14 @@ impl Store {
             })
             .collect();
         let views: Vec<_> = details.iter().map(|detail| detail.view.clone()).collect();
-        Ok(orgsync_core::agenda(&views, query.from, query.to, today)
+        Ok(orgsync_core::agenda(&views, from, to, today)
             .into_iter()
             .map(|entry| {
                 let node = details[entry.index].clone();
                 AgendaItem {
                     date: entry.date,
                     time: entry.time,
+                    end_time: entry.end_time,
                     kind: entry.kind,
                     path: documents[&node.record.document_id].path.clone(),
                     node,
@@ -231,6 +239,164 @@ impl Store {
         Ok(stats)
     }
 
+    pub async fn active_clock(&self) -> AppResult<Option<ActiveClock>> {
+        let documents = self.live_documents().await?;
+        let details = self.search_nodes(NodeFilter::default()).await?;
+        Ok(details
+            .into_iter()
+            .filter_map(|node| {
+                let start = node
+                    .view
+                    .clocks
+                    .iter()
+                    .find(|clock| clock.is_running())?
+                    .start;
+                let path = documents.get(&node.record.document_id)?.path.clone();
+                Some(ActiveClock { start, path, node })
+            })
+            .max_by_key(|active| active.start))
+    }
+
+    pub async fn review(&self, query: ReviewQuery, now: NaiveDateTime) -> AppResult<Review> {
+        let (from, to) = (query.from, query.to);
+        let today = query.today.unwrap_or(now.date());
+        check_range(from, to, MAX_REVIEW_DAYS)?;
+        let documents = self.live_documents().await?;
+        let details = self.search_nodes(NodeFilter::default()).await?;
+        let start = from.and_time(NaiveTime::MIN);
+        let end = (to + TimeDelta::days(1)).and_time(NaiveTime::MIN);
+        let days: Vec<NaiveDate> = from.iter_days().take_while(|day| *day <= to).collect();
+
+        let by_id: HashMap<&str, &NodeDetail> = details
+            .iter()
+            .map(|detail| (detail.record.id.as_str(), detail))
+            .collect();
+        let inherited_tags = |detail: &NodeDetail| {
+            let mut tags: Vec<String> = Vec::new();
+            let mut current = Some(detail);
+            while let Some(node) = current {
+                for tag in &node.view.tags {
+                    if !tags.contains(tag) {
+                        tags.push(tag.clone());
+                    }
+                }
+                current = node
+                    .record
+                    .parent_id
+                    .as_deref()
+                    .and_then(|parent| by_id.get(parent).copied());
+            }
+            tags
+        };
+
+        let mut per_day = vec![0_i64; days.len()];
+        let mut per_tag: HashMap<Option<String>, i64> = HashMap::new();
+        let mut by_task = Vec::new();
+        let mut completed = Vec::new();
+        let mut overdue = Vec::new();
+        for detail in &details {
+            let Some(document) = documents.get(&detail.record.document_id) else {
+                continue;
+            };
+            let path = document.path.clone();
+            let view = &detail.view;
+
+            let mut minutes = 0;
+            for clock in &view.clocks {
+                for (slot, day) in per_day.iter_mut().zip(&days) {
+                    let day_start = day.and_time(NaiveTime::MIN);
+                    let spent =
+                        clock.minutes_between(day_start, day_start + TimeDelta::days(1), now);
+                    *slot += spent;
+                    minutes += spent;
+                }
+            }
+            if minutes > 0 {
+                let tags = inherited_tags(detail);
+                if tags.is_empty() {
+                    *per_tag.entry(None).or_default() += minutes;
+                }
+                for tag in tags {
+                    *per_tag.entry(Some(tag)).or_default() += minutes;
+                }
+                by_task.push(TaskMinutes {
+                    minutes,
+                    path: path.clone(),
+                    node: detail.clone(),
+                });
+            }
+
+            let config = document.todo_config();
+            for at in detail.record.node().completions(&config) {
+                if (start..end).contains(&at) {
+                    completed.push(CompletedTask {
+                        at,
+                        path: path.clone(),
+                        node: detail.clone(),
+                    });
+                }
+            }
+
+            let late = view
+                .planning
+                .deadline
+                .as_ref()
+                .is_some_and(|deadline| deadline.date < today);
+            if view.keyword.is_some() && !view.is_done && late {
+                overdue.push(TaskRef {
+                    path,
+                    node: detail.clone(),
+                });
+            }
+        }
+
+        by_task.sort_by_key(|task| std::cmp::Reverse(task.minutes));
+        completed.sort_by_key(|task| task.at);
+        let mut by_tag: Vec<TagMinutes> = per_tag
+            .into_iter()
+            .map(|(tag, minutes)| TagMinutes { tag, minutes })
+            .collect();
+        by_tag.sort_by(|a, b| b.minutes.cmp(&a.minutes).then_with(|| a.tag.cmp(&b.tag)));
+
+        let events = self
+            .agenda_items(from, to, today)
+            .await?
+            .into_iter()
+            .filter(|item| item.kind == AgendaKind::Event)
+            .collect();
+        let next_from = to + TimeDelta::days(1);
+        let mut seen = HashSet::new();
+        let upcoming = self
+            .agenda_items(next_from, to + TimeDelta::days(UPCOMING_DAYS), today)
+            .await?
+            .into_iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    AgendaKind::Scheduled | AgendaKind::Deadline | AgendaKind::Event
+                ) && !item.node.view.is_done
+                    && seen.insert((item.node.record.id.clone(), item.date))
+            })
+            .collect();
+
+        Ok(Review {
+            from,
+            to,
+            clocked_minutes: per_day.iter().sum(),
+            by_day: days
+                .into_iter()
+                .zip(per_day)
+                .map(|(date, minutes)| DayMinutes { date, minutes })
+                .collect(),
+            by_tag,
+            by_task,
+            completed,
+            overdue,
+            events,
+            upcoming,
+        })
+    }
+
     async fn document_tree(&self, id: &str) -> AppResult<(DocumentRecord, Vec<NodeRecord>)> {
         let document: DocumentRecord = sqlx::query_as(
             "SELECT id, path, preamble, version, seq, deleted FROM documents WHERE id = ? AND deleted = 0",
@@ -267,5 +433,15 @@ impl Store {
             .into_iter()
             .map(|(id, document)| (id, document.todo_config()))
             .collect())
+    }
+}
+
+fn check_range(from: NaiveDate, to: NaiveDate, max_days: i64) -> AppResult<()> {
+    if (0..=max_days).contains(&(to - from).num_days()) {
+        Ok(())
+    } else {
+        Err(AppError::BadRequest(format!(
+            "range must be between 0 and {max_days} days"
+        )))
     }
 }

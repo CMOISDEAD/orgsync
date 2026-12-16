@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use orgsync_core::{AgendaKind, NodeView, TodoConfig};
 pub use orgsync_protocol::*;
 use serde::{Deserialize, Serialize};
@@ -101,6 +101,7 @@ pub struct AgendaQuery {
 pub struct AgendaItem {
     pub date: NaiveDate,
     pub time: Option<NaiveTime>,
+    pub end_time: Option<NaiveTime>,
     #[serde(flatten)]
     pub kind: AgendaKind,
     pub path: String,
@@ -172,4 +173,65 @@ pub struct TagCount {
 pub struct DayCount {
     pub date: NaiveDate,
     pub count: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ActiveClock {
+    pub start: NaiveDateTime,
+    pub path: String,
+    pub node: NodeDetail,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ReviewQuery {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub today: Option<NaiveDate>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct Review {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub clocked_minutes: i64,
+    pub by_day: Vec<DayMinutes>,
+    pub by_tag: Vec<TagMinutes>,
+    pub by_task: Vec<TaskMinutes>,
+    pub completed: Vec<CompletedTask>,
+    pub overdue: Vec<TaskRef>,
+    pub events: Vec<AgendaItem>,
+    pub upcoming: Vec<AgendaItem>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DayMinutes {
+    pub date: NaiveDate,
+    pub minutes: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TagMinutes {
+    pub tag: Option<String>,
+    pub minutes: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TaskMinutes {
+    pub minutes: i64,
+    pub path: String,
+    pub node: NodeDetail,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct CompletedTask {
+    pub at: NaiveDateTime,
+    pub path: String,
+    pub node: NodeDetail,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct TaskRef {
+    pub path: String,
+    pub node: NodeDetail,
 }

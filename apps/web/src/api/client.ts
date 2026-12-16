@@ -10,6 +10,7 @@ export type AgendaItem = Schemas['AgendaItem']
 export type DocumentSummary = Schemas['DocumentSummary']
 export type DocumentDetail = Schemas['DocumentDetail']
 export type Stats = Schemas['Stats']
+export type Review = Schemas['Review']
 export type TodoKeywords = Schemas['TodoKeywords']
 
 export class ApiError extends Error {

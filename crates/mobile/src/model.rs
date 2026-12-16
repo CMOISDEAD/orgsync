@@ -103,12 +103,14 @@ pub enum AgendaKindItem {
     DeadlineUpcoming,
     ScheduledPast,
     Scheduled,
+    Event,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AgendaItem {
     pub date: String,
     pub time: Option<String>,
+    pub end_time: Option<String>,
     pub kind: AgendaKindItem,
     pub days: i64,
     pub path: String,
@@ -122,6 +124,7 @@ pub fn agenda_kind(kind: AgendaKind) -> (AgendaKindItem, i64) {
         AgendaKind::DeadlineUpcoming { days } => (AgendaKindItem::DeadlineUpcoming, days),
         AgendaKind::ScheduledPast { days } => (AgendaKindItem::ScheduledPast, days),
         AgendaKind::Scheduled => (AgendaKindItem::Scheduled, 0),
+        AgendaKind::Event => (AgendaKindItem::Event, 0),
     }
 }
 

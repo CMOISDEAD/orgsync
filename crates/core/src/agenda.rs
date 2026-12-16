@@ -2,6 +2,7 @@ use chrono::{NaiveDate, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 use crate::node::NodeView;
+use crate::timestamp::Timestamp;
 
 pub const DEFAULT_DEADLINE_WARNING_DAYS: i64 = 14;
 
@@ -14,6 +15,7 @@ pub enum AgendaKind {
     DeadlineUpcoming { days: i64 },
     ScheduledPast { days: i64 },
     Scheduled,
+    Event,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +23,7 @@ pub struct AgendaEntry {
     pub index: usize,
     pub date: NaiveDate,
     pub time: Option<NaiveTime>,
+    pub end_time: Option<NaiveTime>,
     pub kind: AgendaKind,
 }
 
@@ -33,11 +36,12 @@ pub fn agenda(
     let mut entries = Vec::new();
     let today_in_range = (from..=to).contains(&today);
     for (index, view) in views.iter().enumerate() {
-        let mut push = |date, time, kind| {
+        let mut push = |date, timestamp: &Timestamp, kind| {
             entries.push(AgendaEntry {
                 index,
                 date,
-                time,
+                time: timestamp.time,
+                end_time: timestamp.end_time,
                 kind,
             })
         };
@@ -47,12 +51,12 @@ pub fn agenda(
             let overdue = pending && scheduled.date < today;
             for date in scheduled.occurrences(from, to) {
                 if !(overdue && date == today) {
-                    push(date, scheduled.time, AgendaKind::Scheduled);
+                    push(date, scheduled, AgendaKind::Scheduled);
                 }
             }
             if overdue {
                 let days = (today - scheduled.date).num_days();
-                push(today, scheduled.time, AgendaKind::ScheduledPast { days });
+                push(today, scheduled, AgendaKind::ScheduledPast { days });
             }
         }
 
@@ -60,7 +64,7 @@ pub fn agenda(
             let overdue = pending && deadline.date < today;
             for date in deadline.occurrences(from, to) {
                 if !(overdue && date == today) {
-                    push(date, deadline.time, AgendaKind::Deadline);
+                    push(date, deadline, AgendaKind::Deadline);
                 }
             }
             if pending {
@@ -71,14 +75,16 @@ pub fn agenda(
                         interval.approx_days()
                     });
                 if days < 0 {
-                    push(
-                        today,
-                        deadline.time,
-                        AgendaKind::DeadlineOverdue { days: -days },
-                    );
+                    push(today, deadline, AgendaKind::DeadlineOverdue { days: -days });
                 } else if days > 0 && days <= warning {
-                    push(today, deadline.time, AgendaKind::DeadlineUpcoming { days });
+                    push(today, deadline, AgendaKind::DeadlineUpcoming { days });
                 }
+            }
+        }
+
+        for timestamp in &view.timestamps {
+            for date in timestamp.occurrences(from, to) {
+                push(date, timestamp, AgendaKind::Event);
             }
         }
     }

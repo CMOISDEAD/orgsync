@@ -61,17 +61,20 @@ Surgical edits on `raw`; they touch only the affected line(s):
 
 `set_keyword` to a done state implements org semantics:
 - No repeater: add `CLOSED: [timestamp]`.
-- Repeater (`+N`, `++N`, `.+N` on SCHEDULED/DEADLINE): shift dates, reset keyword to the first todo state, set `:LAST_REPEAT:`, append a state-change entry.
+- Repeater (`+N`, `++N`, `.+N` on SCHEDULED/DEADLINE): shift dates, reset keyword to the first todo state, set `:LAST_REPEAT:`, prepend a state-change entry to `:LOGBOOK:`.
+
+`:LOGBOOK:` is the drawer right after the properties drawer (or planning line). It is not part of the body. `clock_in` prepends `CLOCK: [start]`; `clock_out` closes the running entry with its duration. Completions are `CLOSED` plus state-change entries into a done keyword, so repeating tasks count every time they are done.
 
 ### Agenda
 
-`agenda(nodes, range, today) -> Vec<AgendaItem>`: expands repeaters within range, applies deadline warning periods (`-Nd`, default 14d), flags overdue items. Timestamps are naive local time; the server holds a configured timezone for reminders.
+`agenda(nodes, range, today) -> Vec<AgendaItem>`: expands repeaters within range, applies deadline warning periods (`-Nd`, default 14d), flags overdue items. Active timestamps in the headline or body (`<2026-12-15 Tue 10:00-11:00 +2w>`) are events: they show on every occurrence regardless of state, which is how meetings are written. Timestamps are naive local time; the server holds a configured timezone for reminders.
 
 ### Merge
 
 `merge3(base, ours, theirs) -> MergeResult { raw, conflicts }`:
 - Per field (keyword, priority, title, tags, planning, each property): if only one side changed, take it; if both changed to different values, take `theirs` (server) and record a conflict.
 - Body: line-based 3-way merge (`diffy`). Unresolved hunks → conflict.
+- Logbook: entry union. Entries added on either side are kept (ours first); entries removed by ours are dropped. Never a conflict.
 - On any conflict the caller creates a sibling node with the client's version, tagged `:CONFLICT:`. No data is lost.
 
 ### Tests
@@ -211,12 +214,15 @@ GET    /v1/documents/{id}/org        rendered .org text
 GET    /v1/nodes?document_id=&keyword=&tag=&done=&q=
 POST   /v1/nodes                     { document_id, parent_id?, title, keyword? }, appended as last child
 POST   /v1/nodes/{id}/actions        { "action": "set_todo" | "set_priority" | "set_title" | "set_tags"
-                                       | "set_planning" | "set_property" | "set_body", ... }
+                                       | "set_planning" | "set_property" | "set_body"
+                                       | "clock_in" | "clock_out", ... }
 DELETE /v1/nodes/{id}                deletes the subtree
 GET    /v1/agenda?from=&to=&today=   range up to 400 days; today defaults to server local date
+GET    /v1/review?from=&to=&today=   weekly review: clocked time per day/tag/task, completions, overdue, events, next 7 days
+GET    /v1/clock                     the running clock, or null
 ```
 
-Actions go through the same mutation pipeline, so they produce seqs and revisions like any push. `ID` cannot be set through `set_property`. Phase 3 adds `move`, `stats` and the OpenAPI spec (see below).
+Actions go through the same mutation pipeline, so they produce seqs and revisions like any push. `ID` cannot be set through `set_property`. `clock_in` closes any other running clock first, so at most one runs. Phase 3 adds `move`, `stats` and the OpenAPI spec (see below).
 
 ### Implementation notes
 

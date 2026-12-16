@@ -42,7 +42,10 @@ fun AgendaItem.label(): String = when (kind) {
     AgendaKindItem.DEADLINE_UPCOMING -> "Due in ${days}d"
     AgendaKindItem.SCHEDULED_PAST -> "Scheduled ${days}d ago"
     AgendaKindItem.SCHEDULED -> "Scheduled"
+    AgendaKindItem.EVENT -> "Event"
 }
+
+private fun AgendaItem.timeRange(): String? = time?.let { start -> endTime?.let { "$start–$it" } ?: start }
 
 @Composable
 private fun AgendaItem.tint() = when (kind) {
@@ -121,7 +124,7 @@ fun AgendaScreen(onOpenNode: (String) -> Unit) {
                             Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(top = 10.dp, start = 8.dp)) {
                                 group.sortedBy { it.kind.ordinal }.forEach {
                                     Text(
-                                        listOfNotNull(it.time, it.label()).joinToString(" · "),
+                                        listOfNotNull(it.timeRange(), it.label()).joinToString(" · "),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = it.tint(),
                                     )

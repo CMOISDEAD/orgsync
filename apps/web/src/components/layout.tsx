@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router'
 import { AppSidebar } from '@/components/app-sidebar'
+import { ActiveClock } from '@/components/clock'
 import { ModeToggle } from '@/components/mode-toggle'
 import { Separator } from '@/components/ui/separator'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
@@ -13,7 +14,8 @@ export function Layout() {
           <SidebarTrigger className="-ml-1" />
           <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
           <span className="text-sm text-muted-foreground">orgsync</span>
-          <div className="ml-auto">
+          <div className="ml-auto flex min-w-0 items-center gap-2">
+            <ActiveClock />
             <ModeToggle />
           </div>
         </header>

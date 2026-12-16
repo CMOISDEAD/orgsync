@@ -8,6 +8,7 @@ import { LoginPage } from '@/pages/login'
 const DashboardPage = lazy(() => import('@/pages/dashboard').then((module) => ({ default: module.DashboardPage })))
 const AgendaPage = lazy(() => import('@/pages/agenda').then((module) => ({ default: module.AgendaPage })))
 const TasksPage = lazy(() => import('@/pages/tasks').then((module) => ({ default: module.TasksPage })))
+const ReviewPage = lazy(() => import('@/pages/review').then((module) => ({ default: module.ReviewPage })))
 const DocumentPage = lazy(() => import('@/pages/document').then((module) => ({ default: module.DocumentPage })))
 
 export function App() {
@@ -22,6 +23,7 @@ export function App() {
           <Route index element={<DashboardPage />} />
           <Route path="agenda" element={<AgendaPage />} />
           <Route path="tasks" element={<TasksPage />} />
+          <Route path="review" element={<ReviewPage />} />
           <Route path="documents/:id" element={<DocumentPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

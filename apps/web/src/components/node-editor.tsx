@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from 'react'
 import type { NodeAction, NodeDetail, Timestamp, TodoKeywords } from '@/api/client'
 import { useDeleteNode, useNodeActions } from '@/api/hooks'
+import { ClockSection } from '@/components/clock'
 import { DateField } from '@/components/date-field'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -8,10 +9,17 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Textarea } from '@/components/ui/textarea'
-import { formatTimestamp } from '@/lib/org'
+import { formatRepeater, formatTimestamp, parseRepeater } from '@/lib/org'
 
 const NONE = '__none__'
 const PRIORITIES = ['A', 'B', 'C']
+const REPEATS = [
+  { value: '+1d', label: 'Every day' },
+  { value: '+1w', label: 'Every week' },
+  { value: '+2w', label: 'Every 2 weeks' },
+  { value: '+1m', label: 'Every month' },
+  { value: '+1y', label: 'Every year' },
+]
 
 export function NodeEditor({
   node,
@@ -52,6 +60,10 @@ function EditorForm({
   const [scheduled, setScheduled] = useState<Timestamp | null>(view.planning.scheduled ?? null)
   const [deadline, setDeadline] = useState<Timestamp | null>(view.planning.deadline ?? null)
   const [body, setBody] = useState(view.body)
+  const currentRepeat = view.planning.scheduled?.repeater ?? view.planning.deadline?.repeater
+  const [repeat, setRepeat] = useState(currentRepeat ? formatRepeater(currentRepeat) : NONE)
+  const repeatOptions =
+    repeat !== NONE && !REPEATS.some((option) => option.value === repeat) ? [...REPEATS, { value: repeat, label: repeat }] : REPEATS
   const save = useNodeActions()
   const remove = useDeleteNode()
 
@@ -75,9 +87,11 @@ function EditorForm({
     if (nextTags.join(' ') !== view.tags.join(' ')) {
       actions.push({ action: 'set_tags', tags: nextTags })
     }
+    const repeater = repeat === NONE ? null : parseRepeater(repeat)
+    const repeating = (value: Timestamp | null) => (value ? { ...value, repeater } : null)
     for (const [kind, value, previous] of [
-      ['scheduled', scheduled, view.planning.scheduled ?? null],
-      ['deadline', deadline, view.planning.deadline ?? null],
+      ['scheduled', repeating(scheduled), view.planning.scheduled ?? null],
+      ['deadline', repeating(deadline), view.planning.deadline ?? null],
     ] as const) {
       if (JSON.stringify(value) !== JSON.stringify(previous)) {
         actions.push({ action: 'set_planning', kind, timestamp: value ? formatTimestamp(value) : null })
@@ -171,6 +185,23 @@ function EditorForm({
             <DateField id="deadline" value={deadline} onChange={setDeadline} />
           </div>
         </div>
+        <div className="grid gap-2">
+          <Label htmlFor="repeat">Repeat</Label>
+          <Select value={repeat} onValueChange={setRepeat} disabled={!scheduled && !deadline}>
+            <SelectTrigger id="repeat" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={NONE}>Does not repeat</SelectItem>
+              {repeatOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <ClockSection node={node} />
         <div className="grid gap-2">
           <Label htmlFor="body">Notes</Label>
           <Textarea

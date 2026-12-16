@@ -41,6 +41,22 @@ export function useStats(today: string, days: number) {
   })
 }
 
+export function useReview(from: string, to: string, today: string) {
+  return useQuery({
+    queryKey: ['review', from, to, today],
+    queryFn: async () => unwrap(await api.GET('/v1/review', { params: { query: { from, to, today } } })),
+    placeholderData: keepPreviousData,
+  })
+}
+
+export function useActiveClock() {
+  return useQuery({
+    queryKey: ['clock'],
+    queryFn: async () => unwrap(await api.GET('/v1/clock')) ?? null,
+    refetchInterval: 30_000,
+  })
+}
+
 export function useNodes(query: NodeQuery) {
   return useQuery({
     queryKey: ['nodes', query],

@@ -584,6 +584,65 @@ async fn stats_summarize_open_done_and_deadlines() {
     );
 }
 
+#[tokio::test]
+async fn clocks_switch_and_feed_the_weekly_review() {
+    let harness = Harness::new().await;
+    let token = harness.token("web").await;
+    harness
+        .push(
+            &token,
+            json!([
+                document_upsert(),
+                node_upsert("m1", "n1", None, None, 1,
+                    "TODO Forms :work:\n:LOGBOOK:\nCLOCK: [2026-12-14 Mon 09:00]--[2026-12-14 Mon 10:30] =>  1:30\n:END:\n"),
+                node_upsert("m2", "n2", None, Some("n1"), 2,
+                    "TODO Sub\n:LOGBOOK:\nCLOCK: [2026-12-15 Tue 23:30]--[2026-12-16 Wed 00:30] =>  1:00\n:END:\n"),
+                node_upsert("m3", "n3", None, None, 1, "Planning\n<2026-12-02 Wed 09:00-10:00 +2w>\n"),
+            ]),
+        )
+        .await;
+
+    let review = harness
+        .json(
+            "GET",
+            "/v1/review?from=2026-12-14&to=2026-12-20&today=2026-12-15",
+            &token,
+            None,
+        )
+        .await;
+    assert_eq!(review["clocked_minutes"], json!(150));
+    let per_day: Vec<_> = review["by_day"].as_array().unwrap()[..3]
+        .iter()
+        .map(|day| day["minutes"].clone())
+        .collect();
+    assert_eq!(per_day, [json!(90), json!(30), json!(30)]);
+    assert_eq!(review["by_tag"], json!([{ "tag": "work", "minutes": 150 }]));
+    assert_eq!(review["events"].as_array().unwrap().len(), 1);
+    assert_eq!(review["events"][0]["date"], json!("2026-12-16"));
+    assert_eq!(review["events"][0]["end_time"], json!("10:00:00"));
+
+    let clock_in = json!({ "action": "clock_in" });
+    harness.action(&token, "n1", clock_in.clone()).await;
+    harness.action(&token, "n2", clock_in).await;
+    let active = harness.json("GET", "/v1/clock", &token, None).await;
+    assert_eq!(active["node"]["id"], json!("n2"));
+    let nodes = harness.json("GET", "/v1/nodes", &token, None).await;
+    let running: Vec<_> = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| {
+            node["view"]["clocks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|clock| clock["end"].is_null())
+        })
+        .map(|node| node["id"].clone())
+        .collect();
+    assert_eq!(running, [json!("n2")]);
+}
+
 #[test]
 fn committed_openapi_spec_matches_the_code() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.json");

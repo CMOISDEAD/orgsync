@@ -20,6 +20,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/clock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["active_clock"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/documents": {
         parameters: {
             query?: never;
@@ -132,6 +148,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["review"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/stats": {
         parameters: {
             query?: never;
@@ -184,9 +216,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ActiveClock: {
+            node: components["schemas"]["NodeDetail"];
+            path: string;
+            /** Format: date-time */
+            start: string;
+        };
         AgendaItem: components["schemas"]["AgendaKind"] & {
             /** Format: date */
             date: string;
+            end_time?: string | null;
             node: components["schemas"]["NodeDetail"];
             path: string;
             time?: string | null;
@@ -212,6 +251,21 @@ export interface components {
         } | {
             /** @enum {string} */
             kind: "scheduled";
+        } | {
+            /** @enum {string} */
+            kind: "event";
+        };
+        Clock: {
+            /** Format: date-time */
+            end?: string | null;
+            /** Format: date-time */
+            start: string;
+        };
+        CompletedTask: {
+            /** Format: date-time */
+            at: string;
+            node: components["schemas"]["NodeDetail"];
+            path: string;
         };
         CreateDocument: {
             path: string;
@@ -228,6 +282,12 @@ export interface components {
             count: number;
             /** Format: date */
             date: string;
+        };
+        DayMinutes: {
+            /** Format: date */
+            date: string;
+            /** Format: int64 */
+            minutes: number;
         };
         DocumentCount: {
             document_id: string;
@@ -362,6 +422,12 @@ export interface components {
             /** @enum {string} */
             action: "set_body";
             body: string;
+        } | {
+            /** @enum {string} */
+            action: "clock_in";
+        } | {
+            /** @enum {string} */
+            action: "clock_out";
         };
         NodeDetail: components["schemas"]["NodeRecord"] & {
             view: components["schemas"]["NodeView"];
@@ -393,6 +459,7 @@ export interface components {
         };
         NodeView: {
             body: string;
+            clocks: components["schemas"]["Clock"][];
             id?: string | null;
             is_done: boolean;
             keyword?: string | null;
@@ -401,6 +468,7 @@ export interface components {
             priority?: string | null;
             properties: string[][];
             tags: string[];
+            timestamps: components["schemas"]["Timestamp"][];
             title: string;
         };
         Planning: {
@@ -436,6 +504,21 @@ export interface components {
             interval: components["schemas"]["Interval"];
             kind: components["schemas"]["RepeatKind"];
         };
+        Review: {
+            by_day: components["schemas"]["DayMinutes"][];
+            by_tag: components["schemas"]["TagMinutes"][];
+            by_task: components["schemas"]["TaskMinutes"][];
+            /** Format: int64 */
+            clocked_minutes: number;
+            completed: components["schemas"]["CompletedTask"][];
+            events: components["schemas"]["AgendaItem"][];
+            /** Format: date */
+            from: string;
+            overdue: components["schemas"]["TaskRef"][];
+            /** Format: date */
+            to: string;
+            upcoming: components["schemas"]["AgendaItem"][];
+        };
         Stats: {
             by_document: components["schemas"]["DocumentCount"][];
             by_keyword: components["schemas"]["KeywordCount"][];
@@ -456,6 +539,21 @@ export interface components {
             /** Format: int64 */
             open: number;
             tag: string;
+        };
+        TagMinutes: {
+            /** Format: int64 */
+            minutes: number;
+            tag?: string | null;
+        };
+        TaskMinutes: {
+            /** Format: int64 */
+            minutes: number;
+            node: components["schemas"]["NodeDetail"];
+            path: string;
+        };
+        TaskRef: {
+            node: components["schemas"]["NodeDetail"];
+            path: string;
         };
         Timestamp: {
             active: boolean;
@@ -508,6 +606,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    active_clock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveClock"] | null;
                 };
             };
         };
@@ -784,6 +901,37 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    review: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                today?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Review"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

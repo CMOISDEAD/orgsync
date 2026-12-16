@@ -17,6 +17,20 @@ const UNIT_SYMBOLS: Record<Schemas['Unit'], string> = {
   year: 'y',
 }
 
+export function formatRepeater(repeater: Schemas['Repeater']): string {
+  return `${REPEAT_SYMBOLS[repeater.kind]}${repeater.interval.value}${UNIT_SYMBOLS[repeater.interval.unit]}`
+}
+
+export function parseRepeater(text: string): Schemas['Repeater'] | null {
+  const match = /^(\.\+|\+\+|\+)(\d+)([hdwmy])$/.exec(text)
+  if (!match) {
+    return null
+  }
+  const kind = (Object.keys(REPEAT_SYMBOLS) as Schemas['RepeatKind'][]).find((key) => REPEAT_SYMBOLS[key] === match[1])
+  const unit = (Object.keys(UNIT_SYMBOLS) as Schemas['Unit'][]).find((key) => UNIT_SYMBOLS[key] === match[3])
+  return kind && unit ? { kind, interval: { value: Number(match[2]), unit } } : null
+}
+
 export function formatTimestamp(timestamp: Timestamp): string {
   const [open, close] = timestamp.active ? ['<', '>'] : ['[', ']']
   const parts = [format(parseISO(timestamp.date), 'yyyy-MM-dd EEE')]
@@ -78,4 +92,8 @@ export function toggleDone(isDone: boolean, keywords: TodoKeywords): string | nu
 
 export function todayIso(): string {
   return format(new Date(), 'yyyy-MM-dd')
+}
+
+export function formatTimeRange(time: string, end?: string | null): string {
+  return end ? `${time.slice(0, 5)}–${end.slice(0, 5)}` : time.slice(0, 5)
 }

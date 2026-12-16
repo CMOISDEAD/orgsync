@@ -4,7 +4,7 @@ use sqlx::SqliteConnection;
 use uuid::Uuid;
 
 use super::Store;
-use super::records::{live_nodes, load_document, load_node};
+use super::records::{NODE_COLUMNS, live_nodes, load_document, load_node};
 use super::sync::apply;
 use crate::error::{AppError, AppResult};
 use crate::model::{
@@ -24,6 +24,9 @@ impl Store {
         let _guard = self.write_lock.lock().await;
         let mut tx = self.pool.begin().await?;
         let (current, document) = live_node(&mut tx, node_id).await?;
+        if matches!(action, NodeAction::ClockIn) {
+            clock_out_others(&mut tx, device, node_id, now).await?;
+        }
         let config = document.todo_config();
         let mut node = current.node();
         apply_action(&mut node, &config, action, now).map_err(bad_request)?;
@@ -162,6 +165,37 @@ async fn commit_node(
     expect_applied(apply(conn, Some(&device.id), Mutation::UpsertNode(upsert)).await?)?;
     let record = load_node(conn, &node_id).await?.ok_or(AppError::NotFound)?;
     Ok(NodeDetail::new(record, &document.todo_config()))
+}
+
+async fn clock_out_others(
+    conn: &mut SqliteConnection,
+    device: &Device,
+    node_id: &str,
+    now: NaiveDateTime,
+) -> AppResult<()> {
+    let running: Vec<NodeRecord> = sqlx::query_as(&format!(
+        "SELECT {NODE_COLUMNS} FROM nodes WHERE deleted = 0 AND id != ? AND instr(raw, 'CLOCK:') > 0"
+    ))
+    .bind(node_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for record in running {
+        let mut node = record.node();
+        if !node.clock_out(now) {
+            continue;
+        }
+        let upsert = NodeUpsert {
+            node_id: record.id,
+            base_version: Some(record.version),
+            document_id: record.document_id,
+            parent_id: record.parent_id,
+            position: record.position,
+            level: record.level,
+            raw: node.raw,
+        };
+        expect_applied(apply(conn, Some(&device.id), Mutation::UpsertNode(upsert)).await?)?;
+    }
+    Ok(())
 }
 
 fn bad_request(error: OpError) -> AppError {

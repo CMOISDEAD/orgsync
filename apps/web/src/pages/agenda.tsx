@@ -11,7 +11,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useDocumentIndex } from '@/lib/keywords'
 import { cn } from '@/lib/utils'
-import { todayIso } from '@/lib/org'
+import { formatTimeRange, todayIso } from '@/lib/org'
 
 function describeKind(item: AgendaItem): string {
   switch (item.kind) {
@@ -25,6 +25,8 @@ function describeKind(item: AgendaItem): string {
       return `Scheduled ${item.days}d ago`
     case 'scheduled':
       return 'Scheduled'
+    case 'event':
+      return 'Event'
   }
 }
 
@@ -94,7 +96,7 @@ export function AgendaPage() {
                         aside={
                           <div className="text-right">
                             <div className="text-foreground">
-                              {item.time ? `${item.time.slice(0, 5)} · ` : ''}
+                              {item.time ? `${formatTimeRange(item.time, item.end_time)} · ` : ''}
                               {describeKind(item)}
                             </div>
                             <div className="max-w-40 truncate font-mono">{item.path}</div>

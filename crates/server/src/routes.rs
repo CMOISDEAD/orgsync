@@ -14,9 +14,9 @@ use utoipa::{Modify, OpenApi};
 
 use crate::error::{AppError, AppResult};
 use crate::model::{
-    AgendaItem, AgendaQuery, CreateDocument, CreateNode, Device, DocumentDetail, DocumentRecord,
-    DocumentSummary, ErrorBody, MoveNode, NodeAction, NodeDetail, NodeFilter, PullQuery,
-    PullResponse, PushRequest, PushResponse, Stats, StatsQuery,
+    ActiveClock, AgendaItem, AgendaQuery, CreateDocument, CreateNode, Device, DocumentDetail,
+    DocumentRecord, DocumentSummary, ErrorBody, MoveNode, NodeAction, NodeDetail, NodeFilter,
+    PullQuery, PullResponse, PushRequest, PushResponse, Review, ReviewQuery, Stats, StatsQuery,
 };
 use crate::store::Store;
 
@@ -25,7 +25,7 @@ use crate::store::Store;
     info(title = "orgsync", description = "Org-mode sync server"),
     paths(
         push, pull, list_documents, create_document, document, document_org, search_nodes,
-        create_node, delete_node, node_action, move_node, agenda, stats
+        create_node, delete_node, node_action, move_node, agenda, stats, review, active_clock
     ),
     modifiers(&BearerToken),
     security(("token" = [])),
@@ -63,6 +63,8 @@ pub fn router(store: Store) -> Router {
         .route("/nodes/{id}/move", post(move_node))
         .route("/agenda", get(agenda))
         .route("/stats", get(stats))
+        .route("/review", get(review))
+        .route("/clock", get(active_clock))
         .route_layer(middleware::from_fn_with_state(
             store.clone(),
             require_device,
@@ -230,4 +232,19 @@ async fn stats(
 ) -> AppResult<Json<Stats>> {
     let today = query.today.unwrap_or_else(|| Local::now().date_naive());
     Ok(Json(store.stats(today, query.days.unwrap_or(14)).await?))
+}
+
+#[utoipa::path(get, path = "/v1/review", tag = "agenda", params(ReviewQuery),
+    responses((status = 200, body = Review), (status = 400, body = ErrorBody)))]
+async fn review(
+    State(store): State<Store>,
+    Query(query): Query<ReviewQuery>,
+) -> AppResult<Json<Review>> {
+    Ok(Json(store.review(query, Local::now().naive_local()).await?))
+}
+
+#[utoipa::path(get, path = "/v1/clock", tag = "nodes",
+    responses((status = 200, body = Option<ActiveClock>)))]
+async fn active_clock(State(store): State<Store>) -> AppResult<Json<Option<ActiveClock>>> {
+    Ok(Json(store.active_clock().await?))
 }

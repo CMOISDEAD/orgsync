@@ -96,6 +96,14 @@ pub fn merge3(
         }
     }
 
+    let (b, o, t) = (base.logbook(), ours.logbook(), theirs.logbook());
+    if o != b && o != t {
+        let merged = merge_entries(&b, &o, &t);
+        if merged != t {
+            result.set_logbook(&merged);
+        }
+    }
+
     match diffy::merge(base.body(), ours.body(), theirs.body()) {
         Ok(body) if body != theirs.body() => result.set_body(&body),
         Ok(_) => {}
@@ -106,6 +114,21 @@ pub fn merge3(
         raw: result.raw,
         conflicts,
     }
+}
+
+fn merge_entries(base: &[String], ours: &[String], theirs: &[String]) -> Vec<String> {
+    let mut merged: Vec<String> = ours
+        .iter()
+        .filter(|entry| !base.contains(entry) && !theirs.contains(entry))
+        .cloned()
+        .collect();
+    merged.extend(
+        theirs
+            .iter()
+            .filter(|entry| !base.contains(entry) || ours.contains(entry))
+            .cloned(),
+    );
+    merged
 }
 
 fn take_ours<T: PartialEq>(

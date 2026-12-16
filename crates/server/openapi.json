@@ -69,6 +69,32 @@
         }
       }
     },
+    "/v1/clock": {
+      "get": {
+        "tags": [
+          "nodes"
+        ],
+        "operationId": "active_clock",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ActiveClock"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/documents": {
       "get": {
         "tags": [
@@ -456,6 +482,63 @@
         }
       }
     },
+    "/v1/review": {
+      "get": {
+        "tags": [
+          "agenda"
+        ],
+        "operationId": "review",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "today",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Review"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/stats": {
       "get": {
         "tags": [
@@ -584,6 +667,26 @@
   },
   "components": {
     "schemas": {
+      "ActiveClock": {
+        "type": "object",
+        "required": [
+          "start",
+          "path",
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/NodeDetail"
+          },
+          "path": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "AgendaItem": {
         "allOf": [
           {
@@ -600,6 +703,12 @@
               "date": {
                 "type": "string",
                 "format": "date"
+              },
+              "end_time": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "node": {
                 "$ref": "#/components/schemas/NodeDetail"
@@ -703,8 +812,61 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "event"
+                ]
+              }
+            }
           }
         ]
+      },
+      "Clock": {
+        "type": "object",
+        "required": [
+          "start"
+        ],
+        "properties": {
+          "end": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CompletedTask": {
+        "type": "object",
+        "required": [
+          "at",
+          "path",
+          "node"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "node": {
+            "$ref": "#/components/schemas/NodeDetail"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
       },
       "CreateDocument": {
         "type": "object",
@@ -764,6 +926,23 @@
           "date": {
             "type": "string",
             "format": "date"
+          }
+        }
+      },
+      "DayMinutes": {
+        "type": "object",
+        "required": [
+          "date",
+          "minutes"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -1329,6 +1508,34 @@
                 "type": "string"
               }
             }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "clock_in"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "action"
+            ],
+            "properties": {
+              "action": {
+                "type": "string",
+                "enum": [
+                  "clock_out"
+                ]
+              }
+            }
           }
         ]
       },
@@ -1448,11 +1655,19 @@
           "tags",
           "planning",
           "properties",
+          "timestamps",
+          "clocks",
           "body"
         ],
         "properties": {
           "body": {
             "type": "string"
+          },
+          "clocks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Clock"
+            }
           },
           "id": {
             "type": [
@@ -1495,6 +1710,12 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "timestamps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Timestamp"
             }
           },
           "title": {
@@ -1672,6 +1893,77 @@
           }
         }
       },
+      "Review": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "clocked_minutes",
+          "by_day",
+          "by_tag",
+          "by_task",
+          "completed",
+          "overdue",
+          "events",
+          "upcoming"
+        ],
+        "properties": {
+          "by_day": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DayMinutes"
+            }
+          },
+          "by_tag": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TagMinutes"
+            }
+          },
+          "by_task": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskMinutes"
+            }
+          },
+          "clocked_minutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "completed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompletedTask"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgendaItem"
+            }
+          },
+          "from": {
+            "type": "string",
+            "format": "date"
+          },
+          "overdue": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskRef"
+            }
+          },
+          "to": {
+            "type": "string",
+            "format": "date"
+          },
+          "upcoming": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgendaItem"
+            }
+          }
+        }
+      },
       "Stats": {
         "type": "object",
         "required": [
@@ -1744,6 +2036,59 @@
             "format": "int64"
           },
           "tag": {
+            "type": "string"
+          }
+        }
+      },
+      "TagMinutes": {
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "tag": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "TaskMinutes": {
+        "type": "object",
+        "required": [
+          "minutes",
+          "path",
+          "node"
+        ],
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "node": {
+            "$ref": "#/components/schemas/NodeDetail"
+          },
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "TaskRef": {
+        "type": "object",
+        "required": [
+          "path",
+          "node"
+        ],
+        "properties": {
+          "node": {
+            "$ref": "#/components/schemas/NodeDetail"
+          },
+          "path": {
             "type": "string"
           }
         }

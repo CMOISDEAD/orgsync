@@ -1,4 +1,4 @@
-import { CalendarDaysIcon, FileTextIcon, LayoutDashboardIcon, ListChecksIcon, LogOutIcon, PlusIcon } from 'lucide-react'
+import { CalendarDaysIcon, ChartNoAxesColumnIcon, FileTextIcon, LayoutDashboardIcon, ListChecksIcon, LogOutIcon, PlusIcon } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router'
 import { useCreateDocument, useDocuments } from '@/api/hooks'
@@ -27,6 +27,7 @@ const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboardIcon },
   { to: '/agenda', label: 'Agenda', icon: CalendarDaysIcon },
   { to: '/tasks', label: 'Tasks', icon: ListChecksIcon },
+  { to: '/review', label: 'Weekly review', icon: ChartNoAxesColumnIcon },
 ]
 
 export function AppSidebar() {

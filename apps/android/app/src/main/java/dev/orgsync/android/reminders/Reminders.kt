@@ -28,6 +28,7 @@ object Reminders {
     private const val PREFS = "reminders"
     private const val SCHEDULED = "scheduled"
     private const val DIGEST_CODE = 1
+    private val REMINDED = setOf(AgendaKindItem.SCHEDULED, AgendaKindItem.DEADLINE, AgendaKindItem.EVENT)
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -59,11 +60,15 @@ object Reminders {
         for (item in items) {
             val time = item.time ?: continue
             if (item.node.isDone) continue
-            if (item.kind != AgendaKindItem.SCHEDULED && item.kind != AgendaKindItem.DEADLINE) continue
+            if (item.kind !in REMINDED) continue
             val at = LocalDateTime.of(LocalDate.parse(item.date), LocalTime.parse(time))
             if (!at.isAfter(now)) continue
             val key = "${item.node.id}|${item.date}|${item.kind}"
-            val label = if (item.kind == AgendaKindItem.DEADLINE) "Deadline" else "Scheduled"
+            val label = when (item.kind) {
+                AgendaKindItem.DEADLINE -> "Deadline"
+                AgendaKindItem.EVENT -> "Event"
+                else -> "Scheduled"
+            }
             val intent = Intent(context, ReminderReceiver::class.java)
                 .putExtra(EXTRA_KIND, KIND_ITEM)
                 .putExtra(EXTRA_ID, key.hashCode())

@@ -270,6 +270,7 @@ impl Replica {
                 AgendaItem {
                     date: entry.date.format("%Y-%m-%d").to_string(),
                     time: entry.time.map(|time| time.format("%H:%M").to_string()),
+                    end_time: entry.end_time.map(|time| time.format("%H:%M").to_string()),
                     kind,
                     days,
                     path: path.clone(),

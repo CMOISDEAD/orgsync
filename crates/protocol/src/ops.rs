@@ -33,6 +33,8 @@ pub enum NodeAction {
     SetBody {
         body: String,
     },
+    ClockIn,
+    ClockOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +77,16 @@ pub fn apply_action(
         }
         NodeAction::SetProperty { key, value } => node.set_property(&key, value.as_deref()),
         NodeAction::SetBody { body } => node.set_body(&body),
+        NodeAction::ClockIn => {
+            if !node.clock_in(now) {
+                return Err(invalid("clock already running"));
+            }
+        }
+        NodeAction::ClockOut => {
+            if !node.clock_out(now) {
+                return Err(invalid("no running clock"));
+            }
+        }
     }
     Ok(())
 }

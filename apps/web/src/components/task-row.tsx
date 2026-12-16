@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { NodeDetail, TodoKeywords } from '@/api/client'
+import { ClockButton, ClockedChip } from '@/components/clock'
 import { DoneToggle } from '@/components/done-toggle'
 import { KeywordBadge, PlanningChips, PriorityBadge, TagList } from '@/components/node-meta'
 import { cn } from '@/lib/utils'
@@ -46,10 +47,12 @@ export function TaskRow({
             {view.title || <span className="italic text-muted-foreground">Untitled</span>}
           </span>
           <TagList tags={view.tags} />
+          <ClockedChip node={node} />
         </div>
         <PlanningChips node={node} today={today} />
       </div>
       {aside && <div className="shrink-0 text-xs text-muted-foreground">{aside}</div>}
+      <ClockButton node={node} className="-my-0.5 shrink-0" />
     </div>
   )
 }

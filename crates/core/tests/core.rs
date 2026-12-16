@@ -1,4 +1,4 @@
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use orgsync_core::{AgendaKind, Document, Field, Interval, Node, TodoConfig, Unit, agenda, merge3};
 
 const SPRINT: &str = include_str!("fixtures/sprint.org");
@@ -136,9 +136,10 @@ fn repeaters_shift_dates_and_log_state() {
     assert_eq!(
         node.raw,
         "TODO Water plants\n  SCHEDULED: <2026-12-03 Thu +1w>\n  :PROPERTIES:\n  \
-         :LAST_REPEAT: [2026-12-13 Sun 10:00]\n  :END:\n  \
-         - State \"DONE\"       from \"TODO\"       [2026-12-13 Sun 10:00]\n"
+         :LAST_REPEAT: [2026-12-13 Sun 10:00]\n  :END:\n  :LOGBOOK:\n  \
+         - State \"DONE\"       from \"TODO\"       [2026-12-13 Sun 10:00]\n  :END:\n"
     );
+    assert_eq!(node.completions(&config), [now()]);
 
     for (repeater, expected) in [
         ("++1w", "2026-12-17"),
@@ -206,6 +207,72 @@ fn agenda_follows_org_semantics() {
     );
     let kinds: Vec<_> = habit.iter().map(|entry| entry.kind).collect();
     assert_eq!(kinds, [AgendaKind::ScheduledPast { days: 2 }]);
+}
+
+#[test]
+fn repeating_timestamps_show_as_events() {
+    let config = TodoConfig::default();
+    let document = Document::parse(
+        "* Refinement\n  <2026-12-15 Tue 10:00-11:00 +2w>\n\
+         * Planning\n  :PROPERTIES:\n  :ID: x\n  :END:\n  <2026-12-16 Wed +2w>\n",
+    );
+    let views: Vec<_> = document
+        .nodes
+        .iter()
+        .map(|node| node.view(&config))
+        .collect();
+    let entries = agenda(
+        &views,
+        date("2026-12-14"),
+        date("2027-01-13"),
+        date("2026-12-15"),
+    );
+    let summary: Vec<_> = entries
+        .iter()
+        .map(|entry| (entry.index, entry.date, entry.kind))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            (0, date("2026-12-15"), AgendaKind::Event),
+            (1, date("2026-12-16"), AgendaKind::Event),
+            (0, date("2026-12-29"), AgendaKind::Event),
+            (1, date("2026-12-30"), AgendaKind::Event),
+            (0, date("2027-01-12"), AgendaKind::Event),
+            (1, date("2027-01-13"), AgendaKind::Event),
+        ]
+    );
+    assert_eq!(entries[0].end_time, NaiveTime::from_hms_opt(11, 0, 0));
+}
+
+#[test]
+fn clocking_logs_into_logbook_and_merges() {
+    let config = TodoConfig::default();
+    let base = "TODO Task\n  :PROPERTIES:\n  :ID: x\n  :END:\n  body\n";
+    let mut node = Node::new(1, base);
+    assert!(node.clock_in(now()));
+    assert!(!node.clock_in(now()));
+    assert!(node.clock_out(now() + TimeDelta::minutes(95)));
+    assert_eq!(
+        node.raw,
+        "TODO Task\n  :PROPERTIES:\n  :ID: x\n  :END:\n  :LOGBOOK:\n  \
+         CLOCK: [2026-12-13 Sun 10:00]--[2026-12-13 Sun 11:35] =>  1:35\n  :END:\n  body\n"
+    );
+    assert_eq!(node.body(), "  body\n");
+    let clock = node.clocks()[0];
+    let day = date("2026-12-13").and_hms_opt(11, 0, 0).unwrap();
+    assert_eq!(
+        clock.minutes_between(day, day + TimeDelta::days(1), day),
+        35
+    );
+
+    let mut theirs = Node::new(1, base);
+    theirs.clock_in(now() + TimeDelta::hours(3));
+    let outcome = merge3(1, base, &node.raw, &theirs.raw, &config);
+    assert!(outcome.conflicts.is_empty());
+    let merged = Node::new(1, outcome.raw);
+    assert_eq!(merged.clocks().len(), 2);
+    assert_eq!(merged.body(), "  body\n");
 }
 
 #[test]

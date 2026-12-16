@@ -1,4 +1,5 @@
 mod agenda;
+mod clock;
 mod document;
 mod headline;
 mod lines;
@@ -11,6 +12,7 @@ mod todo;
 mod tree;
 
 pub use agenda::{AgendaEntry, AgendaKind, DEFAULT_DEADLINE_WARNING_DAYS, agenda};
+pub use clock::Clock;
 pub use document::{Document, preamble_title};
 pub use headline::Headline;
 pub use merge::{Field, MergeOutcome, merge3};

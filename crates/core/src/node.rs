@@ -1,8 +1,11 @@
 use std::ops::Range;
+use std::sync::LazyLock;
 
 use chrono::NaiveDateTime;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::clock::{Clock, truncate_to_minute};
 use crate::headline::{self, Headline, Spans};
 use crate::lines::{Line, eol, leading_whitespace, lines, skip_whitespace};
 use crate::planning::{self, Planning, PlanningKind};
@@ -28,6 +31,8 @@ pub struct NodeView {
     pub planning: Planning,
     #[cfg_attr(feature = "openapi", schema(value_type = Vec<Vec<String>>))]
     pub properties: Vec<(String, String)>,
+    pub timestamps: Vec<Timestamp>,
+    pub clocks: Vec<Clock>,
     pub body: String,
 }
 
@@ -35,8 +40,22 @@ struct Layout {
     headline: Line,
     planning: Option<Line>,
     drawer: Option<Drawer>,
+    logbook: Option<Logbook>,
     body_start: usize,
 }
+
+struct Logbook {
+    first: Line,
+    last: Line,
+    entries: Vec<Line>,
+}
+
+static ACTIVE_TIMESTAMP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"<\d{4}-\d{2}-\d{2}[^<>\n]*>").expect("valid regex"));
+
+static STATE_CHANGE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"^- State "([^"]*)"\s+from "[^"]*"\s+(\[[^\]]+\])"#).expect("valid regex")
+});
 
 struct Drawer {
     first: Line,
@@ -96,6 +115,47 @@ impl Node {
         &self.raw[self.layout().body_start..]
     }
 
+    pub fn logbook(&self) -> Vec<String> {
+        self.layout().logbook.map_or_else(Vec::new, |logbook| {
+            logbook
+                .entries
+                .iter()
+                .map(|line| line.content(&self.raw).trim().to_string())
+                .collect()
+        })
+    }
+
+    pub fn clocks(&self) -> Vec<Clock> {
+        self.logbook()
+            .iter()
+            .filter_map(|entry| Clock::parse(entry))
+            .collect()
+    }
+
+    pub fn timestamps(&self) -> Vec<Timestamp> {
+        ACTIVE_TIMESTAMP
+            .find_iter(self.headline_content())
+            .chain(ACTIVE_TIMESTAMP.find_iter(self.body()))
+            .filter_map(|found| Timestamp::parse(found.as_str()))
+            .collect()
+    }
+
+    pub fn completions(&self, config: &TodoConfig) -> Vec<NaiveDateTime> {
+        let logged = self.logbook().into_iter().filter_map(|entry| {
+            let captures = STATE_CHANGE.captures(&entry)?;
+            if !config.is_done(&captures[1]) {
+                return None;
+            }
+            Some(Timestamp::parse(&captures[2])?.start())
+        });
+        self.planning()
+            .closed
+            .map(|closed| closed.start())
+            .into_iter()
+            .chain(logged)
+            .collect()
+    }
+
     pub fn view(&self, config: &TodoConfig) -> NodeView {
         let headline = self.headline(config);
         NodeView {
@@ -111,6 +171,8 @@ impl Node {
             tags: headline.tags,
             planning: self.planning(),
             properties: self.properties(),
+            timestamps: self.timestamps(),
+            clocks: self.clocks(),
             body: self.body().to_string(),
         }
     }
@@ -296,7 +358,7 @@ impl Node {
                     quoted(keyword),
                     quoted(previous.as_deref())
                 );
-                self.insert_body_line(&note);
+                self.prepend_logbook(note);
                 return;
             }
             self.set_keyword(config, keyword);
@@ -310,12 +372,67 @@ impl Node {
         }
     }
 
-    fn insert_body_line(&mut self, text: &str) {
+    pub fn clock_in(&mut self, now: NaiveDateTime) -> bool {
+        if self.clocks().iter().any(Clock::is_running) {
+            return false;
+        }
+        let clock = Clock {
+            start: truncate_to_minute(now),
+            end: None,
+        };
+        self.prepend_logbook(clock.render());
+        true
+    }
+
+    pub fn clock_out(&mut self, now: NaiveDateTime) -> bool {
+        let mut entries = self.logbook();
+        let running = entries.iter().enumerate().find_map(|(index, entry)| {
+            Clock::parse(entry)
+                .filter(Clock::is_running)
+                .map(|clock| (index, clock))
+        });
+        let Some((index, clock)) = running else {
+            return false;
+        };
+        entries[index] = clock.closed(truncate_to_minute(now)).render();
+        self.set_logbook(&entries);
+        true
+    }
+
+    pub fn set_logbook(&mut self, entries: &[String]) {
         let layout = self.layout();
         let indent = self.indent(&layout);
         let eol = eol(&self.raw);
-        let at = self.body_insertion_point();
-        self.replace(at..at, &format!("{indent}{text}{eol}"));
+        let text = if entries.is_empty() {
+            String::new()
+        } else {
+            let mut text = format!("{indent}:LOGBOOK:{eol}");
+            for entry in entries {
+                text.push_str(&format!("{indent}{entry}{eol}"));
+            }
+            text.push_str(&format!("{indent}:END:{eol}"));
+            text
+        };
+        match layout.logbook {
+            Some(logbook) => self.replace(logbook.first.start..logbook.last.end, &text),
+            None if text.is_empty() => {}
+            None => {
+                let after = layout
+                    .drawer
+                    .as_ref()
+                    .map(|drawer| drawer.last)
+                    .or(layout.planning)
+                    .unwrap_or(layout.headline);
+                let at = self.ensure_terminated(after);
+                self.replace(at..at, &text);
+            }
+        }
+    }
+
+    fn prepend_logbook(&mut self, entry: String) {
+        let mut entries = self.logbook();
+        entries.insert(0, entry);
+        self.set_logbook(&entries);
     }
 
     fn body_insertion_point(&mut self) -> usize {
@@ -367,15 +484,23 @@ impl Node {
             .filter(|line| planning::parse_line(line.content(&self.raw)).is_some());
         let drawer_from = if planning.is_some() { 2 } else { 1 };
         let drawer = parse_drawer(&self.raw, all.get(drawer_from..).unwrap_or_default());
-        let body_start = drawer
+        let logbook_from = drawer.as_ref().map_or(drawer_from, |drawer| {
+            all.iter()
+                .position(|line| line.start == drawer.last.start)
+                .map_or(drawer_from, |index| index + 1)
+        });
+        let logbook = parse_logbook(&self.raw, all.get(logbook_from..).unwrap_or_default());
+        let body_start = logbook
             .as_ref()
-            .map(|drawer| drawer.last.end)
+            .map(|logbook| logbook.last.end)
+            .or(drawer.as_ref().map(|drawer| drawer.last.end))
             .or(planning.map(|line| line.end))
             .unwrap_or(headline.end);
         Layout {
             headline,
             planning,
             drawer,
+            logbook,
             body_start,
         }
     }
@@ -409,6 +534,21 @@ fn parse_drawer(raw: &str, lines: &[Line]) -> Option<Drawer> {
         }
     }
     None
+}
+
+fn parse_logbook(raw: &str, lines: &[Line]) -> Option<Logbook> {
+    let (first, rest) = lines.split_first()?;
+    if !first.content(raw).trim().eq_ignore_ascii_case(":LOGBOOK:") {
+        return None;
+    }
+    let end = rest
+        .iter()
+        .position(|line| line.content(raw).trim().eq_ignore_ascii_case(":END:"))?;
+    Some(Logbook {
+        first: *first,
+        last: rest[end],
+        entries: rest[..end].to_vec(),
+    })
 }
 
 fn parse_property(content: &str) -> Option<(String, String)> {

@@ -64,5 +64,6 @@ fn label(kind: AgendaKind) -> String {
         AgendaKind::Deadline => "deadline".into(),
         AgendaKind::DeadlineUpcoming { days } => format!("in {days} d."),
         AgendaKind::DeadlineOverdue { days } => format!("{days} d. ago"),
+        AgendaKind::Event => "event".into(),
     }
 }
