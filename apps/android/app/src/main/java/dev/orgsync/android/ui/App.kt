@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -83,14 +84,17 @@ private fun MainScaffold(snackbar: SnackbarHostState, onSignedOut: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             if (tabs.any { it.route == route }) {
-                NavigationBar {
-                    tabs.forEach { tab ->
-                        NavigationBarItem(
-                            selected = route == tab.route,
-                            onClick = { navController.openTab(tab.route) },
-                            icon = { Icon(tab.icon, null) },
-                            label = { Text(tab.label) },
-                        )
+                Column {
+                    ActiveClockBar(onOpen = { navController.navigate("node/$it") })
+                    NavigationBar {
+                        tabs.forEach { tab ->
+                            NavigationBarItem(
+                                selected = route == tab.route,
+                                onClick = { navController.openTab(tab.route) },
+                                icon = { Icon(tab.icon, null) },
+                                label = { Text(tab.label) },
+                            )
+                        }
                     }
                 }
             }

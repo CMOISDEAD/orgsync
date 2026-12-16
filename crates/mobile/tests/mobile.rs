@@ -104,6 +104,17 @@ fn phone_edits_persist_and_sync() {
     assert_eq!(agenda[0].kind, AgendaKindItem::Scheduled);
     assert_eq!(agenda[0].path, "work/sprint.org");
 
+    reopened.clock_in(checkout.clone()).unwrap();
+    reopened.clock_in(standup.clone()).unwrap();
+    assert!(reopened.clock_in(standup.clone()).is_err());
+    let active = reopened.active_clock().unwrap();
+    assert_eq!(active.node.id, standup);
+    let checkout_item = reopened.node(checkout.clone()).unwrap();
+    assert!(checkout_item.clock_start.is_none() && checkout_item.clocks.len() == 1);
+    reopened.clock_out(standup.clone()).unwrap();
+    assert!(reopened.active_clock().is_none());
+    reopened.sync().unwrap();
+
     let laptop_dir = TempDir::new().unwrap();
     let laptop = Replica::open(laptop_dir.path().to_string_lossy().to_string()).unwrap();
     laptop.configure(url, token).unwrap();

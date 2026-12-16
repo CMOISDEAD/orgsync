@@ -311,6 +311,60 @@ impl Replica {
         })
     }
 
+    pub fn clock_in(&self, node_id: String) -> Result<(), MobileError> {
+        self.mutate(|state| {
+            let at = now();
+            let running: Vec<String> = state
+                .nodes
+                .keys()
+                .filter(|id| **id != node_id)
+                .filter(|id| {
+                    state.node_record(id).is_some_and(|record| {
+                        record.raw.contains("CLOCK:")
+                            && record
+                                .node()
+                                .clocks()
+                                .iter()
+                                .any(|clock| clock.is_running())
+                    })
+                })
+                .cloned()
+                .collect();
+            for id in running {
+                state.edit_node(&id, vec![NodeAction::ClockOut], at)?;
+            }
+            state.edit_node(&node_id, vec![NodeAction::ClockIn], at)?;
+            Ok(())
+        })
+    }
+
+    pub fn clock_out(&self, node_id: String) -> Result<(), MobileError> {
+        self.mutate(|state| {
+            state.edit_node(&node_id, vec![NodeAction::ClockOut], now())?;
+            Ok(())
+        })
+    }
+
+    pub fn active_clock(&self) -> Option<ActiveClockItem> {
+        let state = lock(&self.state);
+        state
+            .documents
+            .iter()
+            .flat_map(|(id, document)| {
+                document_items(&state, id)
+                    .into_iter()
+                    .filter_map(|node| {
+                        Some(ActiveClockItem {
+                            start: node.clock_start.clone()?,
+                            path: document.path.clone(),
+                            node,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .max_by(|a, b| a.start.cmp(&b.start))
+    }
+
     pub fn update_node(&self, node_id: String, edit: NodeEdit) -> Result<(), MobileError> {
         self.mutate(|state| {
             let record = state.node_record(&node_id).ok_or(MobileError::NotFound)?;
@@ -600,6 +654,17 @@ fn node_items(records: Vec<NodeRecord>, config: &TodoConfig) -> Vec<NodeItem> {
                 ancestors,
                 subtasks: total,
                 subtasks_done: done,
+                clocked_minutes: view
+                    .clocks
+                    .iter()
+                    .map(|clock| ClockEntry::from(clock).minutes)
+                    .sum(),
+                clock_start: view
+                    .clocks
+                    .iter()
+                    .find(|clock| clock.is_running())
+                    .map(|clock| format_datetime(clock.start)),
+                clocks: view.clocks.iter().map(ClockEntry::from).collect(),
             }
         })
         .collect()

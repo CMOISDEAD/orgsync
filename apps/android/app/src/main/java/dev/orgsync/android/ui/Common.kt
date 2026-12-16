@@ -183,7 +183,7 @@ fun PlanningLine(item: NodeItem, today: LocalDate = LocalDate.now()) {
 }
 
 @Composable
-private fun IconText(icon: ImageVector, text: String, tint: Color?) {
+fun IconText(icon: ImageVector, text: String, tint: Color?) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(14.dp), tint = tint ?: MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.width(4.dp))
@@ -321,7 +321,7 @@ fun NodeRow(
                 textDecoration = if (item.isDone) TextDecoration.LineThrough else null,
                 color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
-            val hasMeta = item.keyword != null || item.priority != null || item.tags.isNotEmpty() || item.subtasks > 0u
+            val hasMeta = item.keyword != null || item.priority != null || item.tags.isNotEmpty() || item.subtasks > 0u || item.clocks.isNotEmpty()
             if (hasMeta) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -332,6 +332,7 @@ fun NodeRow(
                     PriorityBadge(item.priority)
                     SubtaskProgress(item.subtasksDone, item.subtasks)
                     item.tags.forEach { TagChip(it) }
+                    ClockedTime(item)
                 }
             }
             PlanningLine(item)

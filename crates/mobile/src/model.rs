@@ -1,4 +1,5 @@
-use orgsync_core::{AgendaKind, Timestamp, TodoConfig};
+use chrono::NaiveDateTime;
+use orgsync_core::{AgendaKind, Clock, Timestamp, TodoConfig};
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Settings {
@@ -81,6 +82,41 @@ pub struct NodeItem {
     pub ancestors: Vec<String>,
     pub subtasks: u32,
     pub subtasks_done: u32,
+    pub clocked_minutes: u32,
+    pub clock_start: Option<String>,
+    pub clocks: Vec<ClockEntry>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ClockEntry {
+    pub start: String,
+    pub end: Option<String>,
+    pub minutes: u32,
+}
+
+impl From<&Clock> for ClockEntry {
+    fn from(clock: &Clock) -> Self {
+        Self {
+            start: format_datetime(clock.start),
+            end: clock.end.map(format_datetime),
+            minutes: clock.end.map_or(0, |end| minutes(clock.start, end)),
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ActiveClockItem {
+    pub start: String,
+    pub path: String,
+    pub node: NodeItem,
+}
+
+pub fn format_datetime(at: NaiveDateTime) -> String {
+    at.format("%Y-%m-%dT%H:%M:%S").to_string()
+}
+
+pub fn minutes(start: NaiveDateTime, end: NaiveDateTime) -> u32 {
+    u32::try_from((end - start).num_minutes().max(0)).unwrap_or(u32::MAX)
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

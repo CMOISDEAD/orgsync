@@ -52,3 +52,23 @@ require("orgmode").setup({
   org_default_notes_file = "~/org/refile.org",
 })
 ```
+
+## Clocking
+
+Clocks live in the `:LOGBOOK:` drawer, the same format nvim-orgmode writes, so time clocked in Neovim, the web or the phone adds up in the weekly review.
+
+| Action | Heading | Agenda |
+| --- | --- | --- |
+| Clock in | `<leader>oxi` | `I` |
+| Clock out | `<leader>oxo` | `O` |
+| Cancel the running clock | `<leader>oxq` | `X` |
+| Jump to the running clock | `<leader>oxj` | |
+| Clock report | | `R` |
+
+Clocking edits the buffer without saving it: write (`:w`) so the autocmd syncs it. Only one clock runs at a time within a client; clocking in on the web or the phone stops a clock started there, not one still open in an unsynced buffer.
+
+Show the running clock in the statusline:
+
+```lua
+vim.o.statusline = "%f %m%=%{v:lua.require('orgmode').statusline()} %l:%c"
+```

@@ -68,6 +68,7 @@ fun TasksScreen(onOpenNode: (String) -> Unit) {
                         continues = guides[index],
                         onToggle = { edit { replica -> replica.toggleDone(entry.node.id) } },
                         onClick = { onOpenNode(entry.node.id) },
+                        trailing = { ClockToggle(entry.node, edit) },
                         modifier = Modifier.groupCard(first = false, last = index == group.entries.lastIndex, color = cardColor),
                     )
                 }

@@ -76,6 +76,7 @@ fun NodeEditorScreen(nodeId: String, onDone: () -> Unit) {
         EditorForm(
             node = node,
             keywords = keywords,
+            edit = edit,
             modifier = Modifier.padding(padding),
             onSave = { change -> edit(onSuccess = onDone) { replica -> replica.updateNode(nodeId, change) } },
         )
@@ -97,7 +98,7 @@ fun NodeEditorScreen(nodeId: String, onDone: () -> Unit) {
 }
 
 @Composable
-private fun EditorForm(node: NodeItem, keywords: Keywords, modifier: Modifier, onSave: (NodeEdit) -> Unit) {
+private fun EditorForm(node: NodeItem, keywords: Keywords, edit: Editor, modifier: Modifier, onSave: (NodeEdit) -> Unit) {
     var keyword by rememberSaveable(node.id) { mutableStateOf(node.keyword) }
     var priority by rememberSaveable(node.id) { mutableStateOf(node.priority) }
     var title by rememberSaveable(node.id) { mutableStateOf(node.title) }
@@ -146,6 +147,7 @@ private fun EditorForm(node: NodeItem, keywords: Keywords, modifier: Modifier, o
         )
         DateRow("Scheduled", scheduled) { scheduled = it }
         DateRow("Deadline", deadline) { deadline = it }
+        ClockSection(node, edit)
         OutlinedTextField(
             body,
             { body = it },
